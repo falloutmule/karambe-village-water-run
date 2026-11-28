@@ -3,7 +3,7 @@ import {
   BRIDGE_X1, BRIDGE_X2, BOTTOM_PLATFORM, UPPER_BYPASS, LOWER_BYPASS,
   clamp, lerp, rand, formatTime, mixColor
 } from './game.js';
-import { createIllustrations, INK, PAPER, INDIGO } from './illustration.js';
+import { createIllustrations, drawActorFrame, INK, PAPER, INDIGO } from './illustration.js';
 
 export class Renderer {
   constructor(canvas, game) {
@@ -306,6 +306,15 @@ export class Renderer {
       const active = this.game.hasRocks();
       const bounce = this.game.reducedMotion ? 0 : active && c.phase === 'windup' ? -3 : Math.sin(this.game.elapsed*3)*1.2;
       ctx.translate(0,bounce);
+      if(this.art?.chimpFrames) {
+        const phase=active ? c.phase : 'idle';
+        const frame=this.art.chimpFrames[phase] || this.art.chimpFrames.idle;
+        ctx.translate(0,31);
+        drawActorFrame(ctx,frame);
+        if(active && phase==='windup') ctx.drawImage(this.stamps.rock,-11,frame.y-7,22,22);
+        ctx.restore();
+        return;
+      }
       ctx.strokeStyle='#3a251d'; ctx.lineWidth=8;
       ctx.beginPath(); ctx.moveTo(-14,18); ctx.lineTo(-25,31); ctx.moveTo(14,18); ctx.lineTo(25,31); ctx.stroke();
       ctx.drawImage(this.stamps.chimp,-25,-32,50,64);
@@ -356,6 +365,22 @@ export class Renderer {
       ctx.save(); ctx.translate(p.x,p.y); ctx.scale(p.facing,1);
       const walk = p.grounded && !p.climbing ? Math.sin(p.step) : 0;
       const climbing = !!p.climbing;
+      if(this.art?.playerFrames) {
+        const frames=this.art.playerFrames;
+        const moving=climbing || !p.grounded || Math.abs(p.vx)>8;
+        const stride=Math.sin(p.step)>=0;
+        const working=this.game.isWorkingCan();
+        const pose=p.blocking ? 'block' : working ? 'work' : climbing ? 'climb' : this.game.can.held ? moving ? stride ? 'carryA' : 'carryB' : 'carry' : moving ? stride ? 'walkA' : 'walkB' : 'idle';
+        const frame=frames[pose];
+        drawActorFrame(ctx,frame);
+        if(this.game.can.held) {
+          if(p.blocking) this.drawCan(ctx,28,-34,1,true,this.game.can.full);
+          else if(working) this.drawCan(ctx,22,-12,1,false,this.game.can.full);
+          else this.drawCan(ctx,0,-75+(moving && p.grounded && !climbing ? Math.abs(walk)*1.2 : 0),1,false,this.game.can.full);
+        }
+        ctx.restore();
+        return;
+      }
       ctx.strokeStyle='#39251b'; ctx.lineWidth=6;
       if (climbing) {
         ctx.beginPath(); ctx.moveTo(-5,-14); ctx.lineTo(-11,4); ctx.moveTo(5,-14); ctx.lineTo(11,4); ctx.stroke();

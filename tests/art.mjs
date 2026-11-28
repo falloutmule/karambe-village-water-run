@@ -12,7 +12,8 @@ const html = fs.readFileSync('index.html','utf8');
 const landscape = `data:image/webp;base64,${fs.readFileSync('src/assets/landscape.webp').toString('base64')}`;
 assert.ok(html.includes(landscape), 'actual landscape embedded in artifact');
 const hero = `data:image/webp;base64,${fs.readFileSync('src/assets/poster-hero.webp').toString('base64')}`;
-const degraded = html.replace(landscape,'data:image/webp;base64,AAAA').replace(hero,'data:image/webp;base64,AAAA');
+let degraded = html.replace(landscape,'data:image/webp;base64,AAAA').replace(hero,'data:image/webp;base64,AAAA');
+for(const name of ['player','chimp']) degraded=degraded.replace(`data:image/webp;base64,${fs.readFileSync(`src/assets/${name}-poses.webp`).toString('base64')}`,'data:image/webp;base64,AAAA');
 const server = http.createServer((request,response) => {
   response.writeHead(200,{'content-type':'text/html'});
   response.end(request.url.startsWith('/degraded') ? degraded : html);
@@ -36,7 +37,9 @@ async function session(width=390,height=844) {
   return {page,context};
 }
 async function ready(page, state='ready') {
-  await page.waitForFunction(value=>document.documentElement.dataset.artState===value,state,{polling:50});
+  await page.waitForFunction(()=>document.documentElement.dataset.artState!=='loading',null,{polling:50});
+  const actual=await page.evaluate(()=>({state:document.documentElement.dataset.artState,failures:CR.game.renderer.art?.failures}));
+  assert.equal(actual.state,state,JSON.stringify(actual));
   await page.evaluate(()=>CR.game.render());
 }
 try {
@@ -69,7 +72,7 @@ try {
     await page.evaluate(n=> { CR.game.startLevel(n); CR.game.render(); },level);
     await page.screenshot({path:`${root}/level-${level}.png`});
   }
-  const poses = ['carry','fill','pour','block','bridge-warning','bridge-collapsed','snake-crushed','sunset'];
+  const poses = ['carry','fill','pour','block','walk-a','walk-b','climb','jump','chimp-windup','chimp-recover','bridge-warning','bridge-collapsed','snake-crushed','sunset'];
   for (const pose of poses) {
     await page.evaluate(mode=> {
       const game=CR.game; game.startLevel(3);
@@ -78,6 +81,11 @@ try {
       if (mode==='fill') { p.x=60; p.platform=5; p.y=game.surfaceY(5,60); game.can.fill=.55; game.canPress={time:.6,context:'fill'}; }
       if (mode==='pour') { game.can.full=true; p.x=60; p.platform=0; p.y=game.surfaceY(0,60); game.can.pour=.6; game.canPress={time:.6,context:'pour'}; }
       if (mode==='block') { p.x=220; p.platform=1; p.y=game.surfaceY(1,220); p.blocking=true; game.rocks.push({x:258,y:p.y-18,r:12,spin:.4}); }
+      if (mode==='walk-a' || mode==='walk-b') { p.x=225; p.platform=1; p.y=game.surfaceY(1,225); p.vx=120; p.step=mode==='walk-a' ? Math.PI/2 : Math.PI*1.5; }
+      if (mode==='climb') { p.x=420; p.y=225; p.climbing={}; p.grounded=false; }
+      if (mode==='jump') { p.x=240; p.y=300; p.grounded=false; p.vx=120; }
+      if (mode==='chimp-windup') game.chimp.phase='windup';
+      if (mode==='chimp-recover') game.chimp.phase='recover';
       if (mode==='bridge-warning') { game.bridge.state='warning'; game.bridge.shake=.3; }
       if (mode==='bridge-collapsed') game.bridge.state='collapsed';
       if (mode==='snake-crushed') { game.snakes[0].squashed=true; game.can.held=false; game.can.full=true; game.can.platform=1; game.can.x=game.snakes[0].x; }
@@ -108,14 +116,25 @@ try {
   await playingPage.page.locator('#primaryBtn').click();
   const measurements=await playingPage.page.evaluate(()=> {
     const game=CR.game, stamps=game.renderer.stamps;
-    return {backgroundWidth:game.renderer.art.landscape.naturalWidth,backgroundHeight:game.renderer.art.landscape.naturalHeight,stampBytes:Object.values(stamps).reduce((sum,c)=>sum+c.width*c.height*4,0)};
+    const art=game.renderer.art;
+    const frames=[...Object.values(art.playerFrames),...Object.values(art.chimpFrames)];
+    const footErrors=frames.map(frame=> {
+      const c=frame.image,pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      let bottom=0;
+      for(let y=0;y<c.height;y++) for(let x=0;x<c.width;x++) if(pixels[(y*c.width+x)*4+3]>16) bottom=Math.max(bottom,y);
+      return Math.abs(frame.y+(bottom+1)/c.height*frame.height);
+    });
+    return {backgroundWidth:art.landscape.naturalWidth,backgroundHeight:art.landscape.naturalHeight,stampBytes:Object.values(stamps).reduce((sum,c)=>sum+c.width*c.height*4,0)+frames.reduce((sum,f)=>sum+f.image.width*f.image.height*4,0),actorSheetBytes:art.actorSheets.reduce((sum,i)=>sum+i.naturalWidth*i.naturalHeight*4,0),playerFrames:Object.keys(art.playerFrames),chimpFrames:Object.keys(art.chimpFrames),maxFootError:Math.max(...footErrors)};
   });
   const images=await page.evaluate(()=> [...document.images].map(i=>({width:i.naturalWidth,height:i.naturalHeight})));
   const backgroundBytes=measurements.backgroundWidth*measurements.backgroundHeight*4;
-  const decodedBytes=images.reduce((sum,i)=>sum+i.width*i.height*4,backgroundBytes+measurements.stampBytes);
+  const decodedBytes=images.reduce((sum,i)=>sum+i.width*i.height*4,backgroundBytes+measurements.stampBytes+measurements.actorSheetBytes);
+  check(measurements.playerFrames.length===9 && measurements.chimpFrames.length===3,'all illustrated player and chimp poses decode into cached frames');
+  check(measurements.maxFootError<1,'every rendered sprite keeps its feet within one world unit of the simulation anchor');
   const embeddedBytes=[...html.matchAll(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/g)].reduce((n,m)=>n+m[0].length,0)+fs.statSync('src/assets/title.svg').size;
   check(embeddedBytes<=2_000_000 && decodedBytes<16*1024*1024,'embedded and decoded artwork fit the phone asset budgets');
   proof.budget={embeddedBytes,decodedBytes};
+  proof.actors=measurements;
 
   // The actual downloaded-format artifact must contain and decode every image offline.
   const file=path.resolve(`${root}/offline.html`); fs.writeFileSync(file,html);
@@ -128,9 +147,33 @@ try {
   check(!await fallback.page.locator('#posterHero').isVisible(),'failed banner decode hides the broken image while retaining the text title');
   await fallback.page.locator('#primaryBtn').click();
   check(await fallback.page.evaluate(()=>CR.runFullSelfCheck().pass && CR.game.state==='playing'),'failed scenery decode retains a playable fallback');
+  check(await fallback.page.evaluate(()=>!CR.game.renderer.art.playerFrames&&!CR.game.renderer.art.chimpFrames),'corrupted actor sheets retain functional drawing fallbacks');
+  const details=await playingPage.page.evaluate(()=> {
+    const canvas=document.createElement('canvas');canvas.width=780;canvas.height=620;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#f2e5c5';ctx.fillRect(0,0,780,620);
+    const game=CR.game,renderer=game.renderer;
+    ctx.fillStyle='#253e53';ctx.font='bold 16px Georgia';ctx.textAlign='center';
+    const poses=['Carrying','Blocking','Climbing','Chimp — idle','Chimp — windup','Chimp — release'];
+    for(let i=0;i<6;i++) {
+      game.startLevel(3);const p=game.player;
+      const x=130+(i%3)*260,y=i<3?292:590;
+      ctx.fillText(poses[i],x,i<3?22:326);
+      if(i===1)p.blocking=true;
+      if(i===2){p.climbing={};p.grounded=false;}
+      if(i===4)game.chimp.phase='windup';
+      if(i===5)game.chimp.phase='recover';
+      ctx.save();ctx.translate(x,y);ctx.scale(2.5,2.5);
+      if(i<3){ctx.translate(-p.x,-p.y);renderer.drawPlayer(ctx);}
+      else {ctx.translate(-420,-130);renderer.drawChimp(ctx);}
+      ctx.restore();
+    }
+    return canvas.toDataURL('image/png');
+  });
+  fs.writeFileSync(`${root}/actor-details.png`,Buffer.from(details.split(',')[1],'base64'));
   // Contact sheets are presentation artifacts; game verification above uses the HTTP release.
   const gallery=await browser.newPage({viewport:{width:800,height:890},deviceScaleFactor:1});
-  for (const [kind,before,after] of [['game','test-results/poster1/before-game.png',`${root}/game-390.png`],['menu','test-results/poster1/before-menu.png',`${root}/release-menu-390.png`]]) {
+  const beforeGame=fs.existsSync('test-results/actors1/before-game.png')?'test-results/actors1/before-game.png':'test-results/poster1/before-game.png';
+  for (const [kind,before,after] of [['game',beforeGame,`${root}/game-390.png`],['menu','test-results/poster1/before-menu.png',`${root}/release-menu-390.png`]]) {
     if (!fs.existsSync(before)) continue; // Historical comparison is optional on a fresh CI clone.
     const uri=file=>`data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
     await gallery.setContent(`<body style="margin:0;background:#253e53;color:#f2e5c5;font:16px Georgia;display:flex;gap:8px;padding:6px"><div style="width:390px"><p style="height:20px;margin:6px">Before</p><img style="width:390px;height:844px;object-fit:contain" src="${uri(before)}"></div><div style="width:390px"><p style="height:20px;margin:6px">After</p><img style="width:390px;height:844px;object-fit:contain" src="${uri(after)}"></div></body>`);

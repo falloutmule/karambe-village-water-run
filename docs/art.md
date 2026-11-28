@@ -1,12 +1,48 @@
 # Village-poster artwork
 
+Current character refinement: `karambe-actors1`. The player and chimp now use
+full-body illustrated sprite poses referenced directly to the menu illustration.
+The historical poster refresh below describes the surrounding artwork.
+
+## Character refinement
+
+Original transparent masters are `src/assets/masters/player-poses.png` and
+`chimp-poses.png`. Exact generation and stride-correction prompts are in
+`src/assets/actor-prompts.json`; the built-in image_gen tool was used with the menu
+hero as the style/character reference. The optimized `player-poses.webp` (768×768)
+and `chimp-poses.webp` (960×320) preserve transparency using lossless WebP export.
+
+Nine player poses cover unladen idle/walking, overhead carrying idle/walking,
+working, blocking and climbing. Three chimp poses cover idle, overhead windup
+and release follow-through. They replace the line-drawn limbs in normal play.
+Existing body parts remain only as a playable decode-failure fallback. Player
+facing, movement, collisions, can anchors and chimp throw timing are unchanged.
+
+The import audits every transparent region, retains padded antialiased edges and
+uses one common body scale per actor. Indigo waistbands locate the player pivot;
+grounded feet locate the chimp pivot. Source gutters are authored to include the
+climbing fingertips and wide throwing arm. These operations happen once during
+loading; render reads pre-cached poses. The measured maximum foot-anchor error
+across all 12 cached poses is 0.213 world units.
+
+Current combined artwork URLs occupy 1,078,323 bytes. Decoded artwork, sheets and
+cached parts total 12,777,804 bytes, within the existing 2 MB / 16 MiB budgets.
+`test:art` now passes 43 checks, including walking, climbing, jumping, windup,
+release, cached pose counts, ground alignment and corrupted actor-sheet fallback.
+Proofs and a 2.5× renderer detail preview are in ignored `test-results/actors1/`.
+The first generated sheet duplicated two walking strides; the selected master
+contains the corrected alternating stride. Initial equal-cell extraction rejected
+overhanging fingertips/feet; authored transparent gutter boundaries resolved it.
+
+Physical Samsung appearance and frame delivery remain a separate user verdict.
+
 ## What changed
 
 `karambe-poster5` replaces the generic green interface with an illustrated,
 hand-printed village-poster direction: cream paper, indigo ink, clay, olive and
 jerry-can yellow. The title is editable SVG lettering. Interface icons use
-editable paths in `src/art.js`; actor parts use editable ink drawings in
-`src/illustration.js`. Styles are canonical in `src/game.css`, embedded by the build.
+editable paths in `src/art.js`; `src/illustration.js` handles cached actor frames
+and fallback ink drawings. Styles are canonical in `src/game.css`, embedded by the build.
 
 The new art covers start, help, pause, Level Select and results; the game includes
 illustrated mountain scenery, carved terrace edges, huts, ladders, water and tank,

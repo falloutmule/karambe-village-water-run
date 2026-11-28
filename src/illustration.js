@@ -13,6 +13,69 @@ function shape(ctx, path, fill, stroke = true) {
   const p = new Path2D(path);
   ctx.fillStyle = fill; ctx.fill(p); if (stroke) ctx.stroke(p);
 }
+
+// Read the transparent sheet once. Every frame shares one scale; feet stay on
+// the simulation anchor while raised hands may extend above the standing head.
+export function createActorFrames(image, names, columns, rows, standingHeight = 64, pivot = 'center', rowCuts = Array.from({length:rows+1},(_,i)=>i/rows), columnCuts = Array.from({length:columns+1},(_,i)=>i/columns)) {
+  const sheet = document.createElement('canvas');
+  sheet.width=image.naturalWidth; sheet.height=image.naturalHeight;
+  const read=sheet.getContext('2d',{willReadFrequently:true});
+  read.drawImage(image,0,0);
+  const pixels=read.getImageData(0,0,sheet.width,sheet.height).data;
+  const rowBounds=rowCuts.map(cut=>Math.round(cut*sheet.height));
+  const columnBounds=columnCuts.map(cut=>Math.round(cut*sheet.width));
+  const bounds=names.map((name,index)=> {
+    const row=Math.floor(index/columns);
+    const col=index%columns,cx=columnBounds[col],cy=rowBounds[row];
+    const cellW=columnBounds[col+1]-cx,cellH=rowBounds[row+1]-cy;
+    let left=Math.ceil(cellW),top=Math.ceil(cellH),right=-1,bottom=-1,foreground=0,transparent=0;
+    for(let y=0;y<Math.floor(cellH);y++) for(let x=0;x<Math.floor(cellW);x++) {
+      const alpha=pixels[((cy+y)*sheet.width+cx+x)*4+3];
+      if(alpha===0) transparent++;
+      if(alpha>16) {left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);foreground++;}
+    }
+    if(foreground<100 || transparent<cellW*cellH*.2 || left<1 || top<1 || right>=cellW-1 || bottom>=cellH-1) throw Error(`Invalid transparent actor frame: ${name} [${left},${top},${right},${bottom}] in ${cellW}x${cellH}; alpha ${foreground}/${transparent}`);
+    let pivotX=cellW/2;
+    if(pivot==='waist') {
+      // Indigo shorts locate the hips even when arms or a stride extend sideways.
+      const denim=[];
+      for(let y=top;y<=bottom;y++) for(let x=left;x<=right;x++) {
+        const i=((cy+y)*sheet.width+cx+x)*4;
+        if(pixels[i+3]>64 && pixels[i+2]-pixels[i]>10 && pixels[i+1]-pixels[i]>5 && pixels[i+2]>=pixels[i+1]) denim.push([x,y]);
+      }
+      if(denim.length) {
+        const topDenim=Math.min(...denim.map(p=>p[1])),bottomDenim=Math.max(...denim.map(p=>p[1]));
+        const waist=denim.filter(p=>p[1]<=topDenim+(bottomDenim-topDenim)*.28);
+        pivotX=waist.reduce((sum,p)=>sum+p[0],0)/waist.length;
+      }
+    } else if(pivot==='feet') {
+      let sum=0,count=0;
+      for(let y=Math.ceil(bottom-(bottom-top)*.04);y<=bottom;y++) for(let x=left;x<=right;x++) {
+        if(pixels[((cy+y)*sheet.width+cx+x)*4+3]>64) {sum+=x;count++;}
+      }
+      if(count) pivotX=sum/count;
+    }
+    return {name,cx,cy,cellW,cellH,left,top,right,bottom,pivotX,foreground,transparent};
+  });
+  const idle=bounds[0];
+  const scale=standingHeight/(idle.bottom-idle.top+1);
+  const frames={};
+  for(const box of bounds) {
+    // Two source pixels of transparent padding retain antialiased contour edges.
+    const left=Math.max(0,box.left-2),top=Math.max(0,box.top-2);
+    const sw=Math.min(box.cellW-left,box.right-left+3),sh=Math.min(box.cellH-top,box.bottom-top+3);
+    const width=sw*scale,height=sh*scale;
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(width*3);canvas.height=Math.ceil(height*3);
+    canvas.getContext('2d').drawImage(image,box.cx+left,box.cy+top,sw,sh,0,0,canvas.width,canvas.height);
+    frames[box.name]={image:canvas,x:(left-box.pivotX)*scale,y:-(box.bottom+1-top)*scale,width,height,source:box};
+  }
+  return frames;
+}
+
+export function drawActorFrame(ctx,frame) {
+  ctx.drawImage(frame.image,frame.x,frame.y,frame.width,frame.height);
+}
 export function createIllustrations() {
   const player = stamp(34, 64, 17, 64, ctx => {
     shape(ctx, 'M-8-38L-3-41 4-40 10-35 9-15-10-15-11-32Z', '#e6a13f');

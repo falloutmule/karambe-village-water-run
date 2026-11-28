@@ -1,6 +1,6 @@
 # Engineering verification
 
-Current candidate: `karambe-poster5`; see [art.md](art.md) for its art-specific
+Current candidate: `karambe-actors1`; see [art.md](art.md) for its art-specific
 verification and constraints. The remaining sections retain the historical
 core-repair evidence. Canonical input is `src/` plus its
 build manifest; root `index.html` is generated and checked byte-for-byte. This document

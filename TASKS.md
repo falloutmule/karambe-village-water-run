@@ -37,3 +37,13 @@ ZIP history and private phone references remain outside published repository.
 Physical Samsung appearance and performance acceptance remains pending the user's
 device verdict. Engineering proofs and before/after comparisons are ignored under
 `test-results/poster5/`.
+
+## Menu-matched player and chimp
+
+- [x] Create transparent full-body illustrations using the menu artwork as reference.
+- [x] Integrate nine player poses and three chimp poses with cached rendering.
+- [x] Verify transparent gutters, foot/pivot alignment, pose selection and decode fallback.
+- [x] Retain phone artwork budgets, simulation, contact handling, progression and audio.
+
+Current character proofs are in ignored `test-results/actors1/`. Physical Samsung
+appearance/performance acceptance remains pending the user's device verdict.
