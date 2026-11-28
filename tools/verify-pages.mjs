@@ -55,6 +55,14 @@ try {
   page.on('requestfailed', request => errors.push(request.failure()?.errorText ?? 'request failed'));
 
   await page.goto(url, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => document.documentElement.dataset.artState === 'ready');
+  const artwork = await page.evaluate(() => ({
+    state: document.documentElement.dataset.artState,
+    images: [...document.querySelectorAll('.poster-brand img')].map(image => ({ loaded:image.complete && image.naturalWidth > 0, embedded:image.currentSrc.startsWith('data:image/'), width:image.naturalWidth, height:image.naturalHeight })),
+    icons: document.querySelectorAll('.control-icon').length
+  }));
+  assert.ok(artwork.images.every(image => image.loaded && image.embedded) && artwork.icons === 5, 'custom embedded menu and control artwork loads live');
+  await page.screenshot({ path: `${proofDir}/menu.png` });
   assert.equal(await page.locator('.level-pick').count(), 0);
   assert.equal(await page.locator('#levelSelectBox').isVisible(), false);
   const initialCheck = await page.evaluate(() => CR.runFullSelfCheck());
@@ -120,6 +128,7 @@ try {
     trustedTouchDefaultsCanceled: true,
     publicDevMenuIsolated: true,
     soundtrack,
+    artwork,
     errors,
     unexpectedRequests: unexpected,
     physicalPhone: 'not tested'

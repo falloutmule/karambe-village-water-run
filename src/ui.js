@@ -79,6 +79,9 @@ export function createGameUI(game) {
   }
 
   function showOverlay(mode) {
+    overlay.dataset.mode = mode;
+    overlay.dataset.dev = String(DEV_MENU);
+    title.removeAttribute('aria-label');
     if (!overlay.classList.contains('open')) restoreFocus = document.activeElement;
     overlay.classList.add('open');
     app.inert = true;
@@ -92,7 +95,8 @@ export function createGameUI(game) {
     downloadBtn.classList.add('hidden');
     installBtn.classList.add('hidden');
     if (mode === 'start') {
-      title.textContent = DEV_MENU ? 'DEV MENU — Karambe Village Water Run' : 'Karambe Village Water Run';
+      title.textContent = DEV_MENU ? 'DEV MENU — Level access' : 'Village Water Run';
+      title.setAttribute('aria-label', DEV_MENU ? 'Dev Menu — Karambe Village Water Run' : 'Karambe Village Water Run');
       const canSelect = renderLevelSelect();
       subtitle.textContent = DEV_MENU ? 'Development access: choose any level. Progress and best times are not saved.' : canSelect ? 'Choose a level or race the complete three-level run.' : 'Complete the three-level run to unlock Level Select.';
       primary.textContent = 'START FULL RUN';

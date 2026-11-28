@@ -25,3 +25,15 @@ ZIP history and private phone references remain outside published repository.
 - [x] Verify decoded playback, audio output, looping, pause/resume, level transitions, and offline download.
 - [x] Raise maximum output; measure the entire stereo song and concurrent effects without clipped samples.
 - [x] Add full-song playback and pause verification to the exact-artifact Pages deployment gate.
+
+## Custom village-poster graphics
+
+- [x] Create village illustration, portrait scenery, editable title and control icons.
+- [x] Integrate paper menus and matching world/actor art with cached rendering.
+- [x] Preserve control code, routes, saves, release progression and soundtrack.
+- [x] Add phone-size, artwork, pose, budget, offline and fallback verification.
+- [x] Extend the existing Pages gate to verify embedded artwork and capture the menu.
+
+Physical Samsung appearance and performance acceptance remains pending the user's
+device verdict. Engineering proofs and before/after comparisons are ignored under
+`test-results/poster5/`.

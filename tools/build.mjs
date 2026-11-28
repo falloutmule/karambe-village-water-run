@@ -20,7 +20,7 @@ const bundled = await build({
   absWorkingDir: process.cwd(),
   define: { __BUILD_ID__: JSON.stringify(buildId) },
   bundle: true,
-  loader: { '.mp3': 'dataurl' },
+  loader: { '.mp3': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
   write: false,
   format: 'iife',
   target: 'es2020',
@@ -31,7 +31,10 @@ const script = bundled.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const bundleMarker = '<!-- GAME_BUNDLE -->';
 const shell = fs.readFileSync(shellPath, 'utf8');
 if (shell.split(bundleMarker).length !== 2) throw Error('Shell must contain exactly one GAME_BUNDLE marker');
-const html = shell.replace(bundleMarker, `<script>\n${script}\n</script>`);
+const styleMarker = '<!-- GAME_STYLE -->';
+if (shell.split(styleMarker).length !== 2) throw Error('Shell must contain exactly one GAME_STYLE marker');
+const styles = fs.readFileSync(manifest.styles, 'utf8');
+const html = shell.replace(styleMarker, styles).replace(bundleMarker, `<script>\n${script}\n</script>`);
 
 function assertStandalone(document) {
   const failures = [];

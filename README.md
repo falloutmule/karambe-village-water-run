@@ -13,7 +13,7 @@ time, never banked deliveries.
 
 Use **Download Offline Game** on the opening screen, then open
 `Karambe-Village-Water-Run.html` with Chrome. The complete game, SFHS touch
-runtime, artwork, effects and original West African pop chiptune-inspired score
+runtime, custom poster artwork, effects and the full Karambe Village soundtrack
 are contained in that one file. Android Chrome is the primary acceptance device;
 automated Chromium results are engineering evidence only.
 
@@ -33,6 +33,9 @@ Tests use installed Chrome via Playwright's `chrome` channel. Edit `src/` and it
 build manifest; root `index.html` is generated. There is no server or CDN at runtime.
 The small esbuild packer embeds the actual pinned SFHS runtime and preserved
 license; it does not claim SFHS packer certification.
+
+The village-poster art sources, embedded asset workflow, and phone verification
+are documented in [docs/art.md](docs/art.md). Menu styles live in `src/game.css`.
 
 Append `?dev=1` for the clearly labeled Dev Menu with all three levels. Dev Menu
 sessions do not write progression or best times. On localhost or a downloaded

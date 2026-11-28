@@ -3,12 +3,14 @@ import {
   BRIDGE_X1, BRIDGE_X2, BOTTOM_PLATFORM, UPPER_BYPASS, LOWER_BYPASS,
   clamp, lerp, rand, formatTime, mixColor
 } from './game.js';
+import { createIllustrations, INK, PAPER, INDIGO } from './illustration.js';
 
 export class Renderer {
   constructor(canvas, game) {
     this.game = game;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
+    this.stamps = createIllustrations();
     this.staticBackground = document.createElement('canvas');
     this.staticTerrain = document.createElement('canvas');
     for (const layer of [this.staticBackground, this.staticTerrain]) { layer.width = WORLD_W; layer.height = WORLD_H; }
@@ -49,6 +51,8 @@ export class Renderer {
       ctx.lineJoin = 'round';
       this.drawSky(ctx);
       ctx.drawImage(this.staticBackground, 0, 0);
+      const dusk = clamp((this.game.currentLevelProgress() - .55) / .45, 0, 1);
+      if (dusk) { ctx.fillStyle = `rgba(37,38,57,${dusk * .42})`; ctx.fillRect(0,0,WORLD_W,WORLD_H); }
       this.drawSun(ctx);
       ctx.drawImage(this.staticTerrain, 0, 0);
       this.drawBridge(ctx);
@@ -69,18 +73,15 @@ export class Renderer {
     }
 
     drawSky(ctx) {
-      const p = this.game.currentLevelProgress();
-      const top = p < .65 ? mixColor('rgb(74,176,221)', 'rgb(250,146,80)', p / .65) : mixColor('rgb(250,146,80)', 'rgb(56,61,88)', (p - .65) / .35);
-      const bottom = p < .65 ? mixColor('rgb(182,226,218)', 'rgb(255,191,100)', p / .65) : mixColor('rgb(255,191,100)', 'rgb(103,67,87)', (p - .65) / .35);
-      const g = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-      g.addColorStop(0, top);
-      g.addColorStop(.72, bottom);
-      g.addColorStop(1, '#87a85d');
-      ctx.fillStyle = g;
+      ctx.fillStyle = PAPER;
       ctx.fillRect(0, 0, WORLD_W, WORLD_H);
     }
 
     drawBackground(ctx) {
+      if (this.art?.landscape) {
+        ctx.drawImage(this.art.landscape, 0, 0, WORLD_W, WORLD_H);
+        return;
+      }
       ctx.fillStyle = 'rgba(53,92,90,.42)';
       ctx.beginPath();
       ctx.moveTo(0, 195); ctx.lineTo(90, 80); ctx.lineTo(165, 170); ctx.lineTo(250, 60); ctx.lineTo(350, 180); ctx.lineTo(430, 90); ctx.lineTo(480, 155); ctx.lineTo(480, 390); ctx.lineTo(0, 390); ctx.closePath(); ctx.fill();
@@ -106,38 +107,38 @@ export class Renderer {
       const p = this.game.currentLevelProgress();
       const x = 350 + Math.sin(Math.PI * p) * 26;
       const y = lerp(76, 430, p);
-      const radius = 72;
+      const radius = 49;
       const warm = clamp((p - .58) / .42, 0, 1);
       ctx.save();
-      const glow = ctx.createRadialGradient(x, y, radius * .35, x, y, radius * 1.62);
-      glow.addColorStop(0, 'rgba(255,244,160,.56)');
-      glow.addColorStop(.52, 'rgba(255,196,85,.23)');
-      glow.addColorStop(1, 'rgba(255,156,70,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(x, y, radius * 1.62, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = mixColor('rgb(255,228,103)', 'rgb(255,119,66)', warm);
+      ctx.fillStyle = mixColor('rgb(230,185,63)', 'rgb(182,95,59)', warm);
       ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = .28;
-      ctx.fillStyle = '#fffbd6';
-      ctx.beginPath(); ctx.arc(x - 20, y - 23, 26, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.strokeStyle = PAPER; ctx.lineWidth = 1.5;
+      for (let i=0;i<7;i++) {
+        const lineY = y - 28 + i * 9;
+        const half = Math.sqrt(radius * radius - (lineY-y) ** 2) - 5;
+        ctx.beginPath(); ctx.moveTo(x-half,lineY); ctx.lineTo(x-half+8+(i%3)*5,lineY-1); ctx.stroke();
+      }
       ctx.restore();
     }
 
     drawVillage(ctx) {
-      this.drawHut(ctx, 18, 114, .85, '#d99042');
-      this.drawHut(ctx, 105, 123, .68, '#cc7441');
-      ctx.fillStyle = '#42673a';
-      ctx.beginPath(); ctx.ellipse(72, 149, 74, 17, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#8d9057';
+      ctx.beginPath(); ctx.ellipse(72, 147, 74, 12, 0, 0, Math.PI*2); ctx.fill();
+      this.drawHut(ctx, 18, 114, .85, '#b65f3b');
+      this.drawHut(ctx, 105, 123, .68, '#c77c4e');
     }
 
     drawHut(ctx, x, y, s, wall) {
       ctx.save(); ctx.translate(x, y); ctx.scale(s,s);
-      ctx.fillStyle = wall; ctx.fillRect(0,0,55,35);
-      ctx.fillStyle = '#6a3c24'; ctx.fillRect(22,13,13,22);
-      ctx.fillStyle = '#e4bb5b'; ctx.beginPath(); ctx.moveTo(-8,2); ctx.lineTo(27,-20); ctx.lineTo(64,2); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#8a5a2c'; ctx.lineWidth = 3;
-      for (let i=-4;i<62;i+=8) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i+26,-17); ctx.stroke(); }
+      ctx.fillStyle = wall; ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(54,-2); ctx.lineTo(56,34); ctx.lineTo(1,36); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle=INK; ctx.lineWidth=1.5; ctx.stroke();
+      ctx.fillStyle=INK; ctx.fillRect(24,13,12,23); ctx.fillRect(8,10,8,7);
+      ctx.strokeStyle=PAPER; ctx.lineWidth=1; ctx.strokeRect(22,11,16,25); ctx.strokeRect(7,9,10,9);
+      ctx.fillStyle='#d8b66c'; ctx.beginPath(); ctx.moveTo(-7,3); ctx.lineTo(26,-23); ctx.lineTo(64,1); ctx.lineTo(51,6); ctx.lineTo(37,3); ctx.lineTo(20,7); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle=INK; ctx.lineWidth=1.5; ctx.stroke();
+      for (let i=-2;i<59;i+=6) { ctx.beginPath(); ctx.moveTo(i,2); ctx.lineTo(26+(i-26)*.2,-16); ctx.stroke(); }
+      ctx.strokeStyle='#e9bd83'; ctx.lineWidth=1;
+      ctx.stroke(new Path2D('M4 23H10M14 28H20M43 18H49M40 31H46'));
       ctx.restore();
     }
 
@@ -184,45 +185,54 @@ export class Renderer {
 
     drawPathSegment(ctx, index, x1, x2) {
       const y1 = this.game.surfaceY(index, x1), y2 = this.game.surfaceY(index, x2);
-      ctx.strokeStyle = '#5c3424'; ctx.lineWidth = 46;
-      ctx.beginPath(); ctx.moveTo(x1, y1 + 8); ctx.lineTo(x2, y2 + 8); ctx.stroke();
-      ctx.strokeStyle = '#a6633d'; ctx.lineWidth = 34;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      ctx.strokeStyle = '#d28a4b'; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(x1, y1 - 15); ctx.lineTo(x2, y2 - 15); ctx.stroke();
-      ctx.strokeStyle = '#3d733d'; ctx.lineWidth = 7;
-      ctx.setLineDash([12, 8]);
-      ctx.beginPath(); ctx.moveTo(x1, y1 - 18); ctx.lineTo(x2, y2 - 18); ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.save(); ctx.lineCap='butt'; ctx.lineJoin='bevel';
+      ctx.fillStyle='#a66743'; ctx.strokeStyle='#6f4935'; ctx.lineWidth=1.2;
+      ctx.beginPath(); ctx.moveTo(x1-12,y1-8); ctx.lineTo(x2+12,y2-8); ctx.lineTo(x2+9,y2+21);
+      for (let x=x2-10; x>x1; x-=23) ctx.lineTo(x,this.game.surfaceY(index,x)+24+(Math.floor(x/23)%3)*3);
+      ctx.lineTo(x1-10,y1+24); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle='#e0ad70'; ctx.lineWidth=12;
+      ctx.beginPath(); ctx.moveTo(x1-10,y1-1); ctx.lineTo(x2+10,y2-1); ctx.stroke();
+      ctx.strokeStyle='#f2d7a3'; ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.moveTo(x1-10,y1-7); ctx.lineTo(x2+10,y2-7); ctx.stroke();
+      for (let x=x1+7;x<x2;x+=26) {
+        const y=this.game.surfaceY(index,x);
+        ctx.strokeStyle='#82513a'; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.moveTo(x,y+13); ctx.lineTo(x+7,y+11); ctx.lineTo(x+10,y+19); ctx.stroke();
+        ctx.strokeStyle='#be8051'; ctx.beginPath(); ctx.moveTo(x+4,y+23); ctx.lineTo(x+14,y+20); ctx.stroke();
+        if (Math.floor(x/26)%3===0) { ctx.strokeStyle='#69734a'; ctx.beginPath(); ctx.moveTo(x,y-8); ctx.lineTo(x-3,y-15); ctx.moveTo(x,y-9); ctx.lineTo(x+4,y-13); ctx.stroke(); }
+      }
+      ctx.restore();
     }
 
     drawSteps(ctx, x, y1, y2, side) {
       const top = Math.min(y1,y2), bottom = Math.max(y1,y2);
-      ctx.strokeStyle = '#5a3425'; ctx.lineWidth = 28;
-      ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
-      ctx.fillStyle = '#a9643e';
+      ctx.strokeStyle = '#554b39'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x-11, top); ctx.lineTo(x-12, bottom+3); ctx.moveTo(x+11,top); ctx.lineTo(x+12,bottom+3); ctx.stroke();
+      ctx.fillStyle = '#b88750';
       const n = 6;
       for (let i=0;i<n;i++) {
         const y = lerp(top, bottom, (i+.5)/n);
-        ctx.fillRect(x - 15, y - 6, 30, 10);
-        ctx.fillStyle = '#d18a4d'; ctx.fillRect(x - 15, y - 6, 30, 3); ctx.fillStyle = '#a9643e';
+        ctx.fillRect(x - 14, y - 3, 28, 6);
+        ctx.strokeStyle='#554b39'; ctx.lineWidth=1; ctx.strokeRect(x-14,y-3,28,6);
+        ctx.fillStyle = '#e4c18a'; ctx.fillRect(x - 12, y - 2, 23, 1); ctx.fillStyle = '#b88750';
       }
-      ctx.strokeStyle = '#3a6b39'; ctx.lineWidth = 4;
+      ctx.strokeStyle = '#949260'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x + side*18, top); ctx.lineTo(x + side*18, bottom); ctx.stroke();
     }
 
     drawRockChute(ctx, x, y1, y2) {
       const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
       ctx.save();
+      ctx.lineCap='butt';
       ctx.strokeStyle = '#4a372d';
       ctx.lineWidth = 20;
       ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
       ctx.strokeStyle = '#776254';
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(x - 9, top); ctx.lineTo(x - 9, bottom); ctx.moveTo(x + 9, top); ctx.lineTo(x + 9, bottom); ctx.stroke();
-      ctx.fillStyle = '#8b7b6d';
       for (let y = top + 13; y < bottom - 7; y += 24) {
-        ctx.beginPath(); ctx.arc(x + (Math.floor(y / 24) % 2 ? -2 : 3), y, 5, 0, Math.PI * 2); ctx.fill();
+        const offset=Math.floor(y/24)%2 ? -2 : 3;
+        ctx.drawImage(this.stamps.rock,x+offset-5,y-6,10,12);
       }
       ctx.fillStyle = '#ffe47a';
       ctx.font = '900 8px system-ui';
@@ -263,22 +273,27 @@ export class Renderer {
 
     drawPuddle(ctx) {
       const y = this.game.surfaceY(BOTTOM_PLATFORM, 70) + 20;
-      ctx.fillStyle = 'rgba(49,89,66,.45)'; ctx.beginPath(); ctx.ellipse(70, y+11, 69, 18, 0, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#54a7c8'; ctx.beginPath(); ctx.ellipse(70, y, 58, 15, 0, 0, Math.PI*2); ctx.fill();
-      ctx.strokeStyle = '#a8e4e6'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(61,y-1,25,.2,2.4); ctx.stroke();
-      ctx.fillStyle = '#3f6c42';
+      ctx.fillStyle = '#9b9767'; ctx.beginPath(); ctx.ellipse(70, y+9, 69, 18, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#5b97a7'; ctx.beginPath(); ctx.ellipse(70, y, 58, 15, 0, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle=INDIGO; ctx.lineWidth=1.5; ctx.stroke();
+      ctx.strokeStyle = PAPER; ctx.lineWidth = 1.5;
+      for (const [dx,dy,w] of [[-33,-5,31],[-9,2,36],[-25,8,22]]) { ctx.beginPath(); ctx.moveTo(70+dx,y+dy); ctx.lineTo(70+dx+w,y+dy-1); ctx.stroke(); }
+      ctx.fillStyle = '#6e774a';
       for (const x of [20,33,111,120]) { ctx.beginPath(); ctx.moveTo(x,y+4); ctx.lineTo(x-4,y-14); ctx.lineTo(x+1,y-4); ctx.lineTo(x+5,y-17); ctx.lineTo(x+7,y+5); ctx.fill(); }
-      ctx.font = '900 12px system-ui'; ctx.textAlign='center'; ctx.fillStyle='rgba(255,255,255,.9)'; ctx.fillText('WATER',70,y+35);
+      ctx.font = 'bold 12px Georgia'; ctx.textAlign='center'; ctx.fillStyle=INDIGO; ctx.fillText('WATER',70,y+35);
     }
 
     drawTank(ctx) {
       const x=48, y=this.game.surfaceY(0,65)-48;
       ctx.save(); ctx.translate(x,y);
-      ctx.fillStyle='#777e76'; ctx.fillRect(-22,-15,44,43);
-      ctx.fillStyle='#a9b1a8'; ctx.fillRect(-19,-12,38,8);
-      ctx.strokeStyle='#343b36'; ctx.lineWidth=3; ctx.strokeRect(-22,-15,44,43);
-      ctx.fillStyle='#58a7c8'; ctx.fillRect(-16,10,32,12);
-      ctx.fillStyle='#d8d7bf'; ctx.fillRect(18,2,13,5); ctx.fillRect(26,2,5,11);
+      ctx.fillStyle='#b6b5a1'; ctx.fillRect(-22,-15,44,43);
+      ctx.fillStyle='#dad4b7'; ctx.fillRect(-19,-12,38,8);
+      ctx.strokeStyle=INDIGO; ctx.lineWidth=2; ctx.strokeRect(-22,-15,44,43);
+      ctx.strokeStyle='#7e8f89'; ctx.lineWidth=1;
+      for (let sy=-3;sy<24;sy+=5) { ctx.beginPath(); ctx.moveTo(-19,sy); ctx.lineTo(19,sy); ctx.stroke(); }
+      ctx.fillStyle='#467b8d'; ctx.fillRect(-16,10,32,12);
+      ctx.fillStyle=PAPER; ctx.fillRect(18,2,13,5); ctx.fillRect(26,2,5,11);
+      ctx.strokeStyle=INDIGO; ctx.strokeRect(18,2,13,5);
       ctx.restore();
     }
 
@@ -293,15 +308,11 @@ export class Renderer {
       ctx.translate(0,bounce);
       ctx.strokeStyle='#3a251d'; ctx.lineWidth=8;
       ctx.beginPath(); ctx.moveTo(-14,18); ctx.lineTo(-25,31); ctx.moveTo(14,18); ctx.lineTo(25,31); ctx.stroke();
-      ctx.fillStyle='#3e2d26'; ctx.beginPath(); ctx.ellipse(0,7,18,23,0,0,Math.PI*2); ctx.fill();
-      ctx.beginPath(); ctx.arc(0,-13,15,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle='#b5885f'; ctx.beginPath(); ctx.ellipse(0,-10,10,8,0,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle='#16120f'; ctx.beginPath(); ctx.arc(-4,-14,1.6,0,Math.PI*2); ctx.arc(4,-14,1.6,0,Math.PI*2); ctx.fill();
+      ctx.drawImage(this.stamps.chimp,-25,-32,50,64);
       ctx.strokeStyle='#3e2d26'; ctx.lineWidth=8;
       if (active && c.phase === 'windup') {
         ctx.beginPath(); ctx.moveTo(-10,0); ctx.lineTo(-18,-24); ctx.moveTo(10,0); ctx.lineTo(18,-24); ctx.stroke();
-        ctx.fillStyle='#75675a'; ctx.beginPath(); ctx.arc(0,-38,11,0,Math.PI*2); ctx.fill();
-        ctx.strokeStyle='#473d36'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(-5,-43); ctx.lineTo(3,-35); ctx.lineTo(7,-43); ctx.stroke();
+        ctx.drawImage(this.stamps.rock,-11,-49,22,22);
       } else {
         ctx.beginPath(); ctx.moveTo(-10,0); ctx.lineTo(-21,14); ctx.moveTo(10,0); ctx.lineTo(21,14); ctx.stroke();
       }
@@ -313,13 +324,16 @@ export class Renderer {
         const y = this.game.surfaceY(s.platform, s.x);
         ctx.save(); ctx.translate(s.x,y-4);
         if (s.squashed) {
-          ctx.strokeStyle='#b6cc31'; ctx.lineWidth=8; ctx.beginPath(); ctx.moveTo(-14,0); ctx.quadraticCurveTo(-5,4,2,0); ctx.quadraticCurveTo(9,-4,15,0); ctx.stroke();
-          ctx.fillStyle='#d7e84b'; ctx.beginPath(); ctx.ellipse(14,-1,7,4,0,0,Math.PI*2); ctx.fill();
+          ctx.strokeStyle='#737b48'; ctx.lineWidth=7; ctx.beginPath(); ctx.moveTo(-14,0); ctx.quadraticCurveTo(-5,4,2,0); ctx.quadraticCurveTo(9,-4,15,0); ctx.stroke();
+          ctx.fillStyle='#c5b75b'; ctx.beginPath(); ctx.ellipse(14,-1,7,3,0,0,Math.PI*2); ctx.fill();
         } else {
-          ctx.strokeStyle='#aacb30'; ctx.lineWidth=8;
+          ctx.strokeStyle=INDIGO; ctx.lineWidth=10;
           ctx.beginPath(); ctx.moveTo(-16,2); ctx.bezierCurveTo(-8,-7+Math.sin(s.phase)*2,0,9,9,0); ctx.stroke();
-          ctx.fillStyle='#d9e84a'; ctx.beginPath(); ctx.ellipse(14,-3,8,6,.15,0,Math.PI*2); ctx.fill();
-          ctx.fillStyle='#1d2918'; ctx.beginPath(); ctx.arc(17,-5,1.3,0,Math.PI*2); ctx.fill();
+          ctx.strokeStyle='#d4b858'; ctx.lineWidth=6; ctx.stroke();
+          ctx.strokeStyle=INDIGO; ctx.lineWidth=1.5;
+          ctx.beginPath(); ctx.moveTo(-9,-1); ctx.lineTo(-7,3); ctx.moveTo(-1,1); ctx.lineTo(1,5); ctx.stroke();
+          ctx.fillStyle='#d4b858'; ctx.beginPath(); ctx.ellipse(14,-3,8,6,.15,0,Math.PI*2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle=INDIGO; ctx.beginPath(); ctx.arc(17,-5,1.3,0,Math.PI*2); ctx.fill();
           ctx.strokeStyle='#d6523d'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(21,-2); ctx.lineTo(26,-1); ctx.moveTo(25,-1); ctx.lineTo(28,-3); ctx.moveTo(25,-1); ctx.lineTo(28,1); ctx.stroke();
         }
         ctx.restore();
@@ -329,9 +343,7 @@ export class Renderer {
     drawRocks(ctx) {
       for (const r of this.game.rocks) {
         ctx.save(); ctx.translate(r.x,r.y); ctx.rotate(r.spin);
-        ctx.fillStyle='#71675d'; ctx.beginPath(); ctx.arc(0,0,r.r,0,Math.PI*2); ctx.fill();
-        ctx.strokeStyle='#423b36'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(-4,-7); ctx.lineTo(2,-1); ctx.lineTo(-2,6); ctx.moveTo(3,-6); ctx.lineTo(7,-1); ctx.stroke();
-        ctx.fillStyle='rgba(255,255,255,.18)'; ctx.beginPath(); ctx.arc(-3,-4,3,0,Math.PI*2); ctx.fill();
+        ctx.drawImage(this.stamps.rock,-r.r,-r.r,r.r*2,r.r*2);
         ctx.restore();
       }
     }
@@ -350,11 +362,7 @@ export class Renderer {
       } else {
         ctx.beginPath(); ctx.moveTo(-5,-14); ctx.lineTo(-7+walk*4,3); ctx.moveTo(5,-14); ctx.lineTo(8-walk*4,3); ctx.stroke();
       }
-      ctx.fillStyle='#f0a33f'; ctx.beginPath(); ctx.roundRect(-10,-38,20,25,7); ctx.fill();
-      ctx.fillStyle='#285c75'; ctx.fillRect(-10,-20,20,8);
-      ctx.fillStyle='#6c3c24'; ctx.beginPath(); ctx.arc(0,-49,9,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle='#2b1b14'; ctx.beginPath(); ctx.arc(-1,-53,9,Math.PI,Math.PI*2); ctx.fill();
-      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(4,-50,1.4,0,Math.PI*2); ctx.fill();
+      ctx.drawImage(this.stamps.player,-17,-64,34,64);
       ctx.strokeStyle='#6c3c24'; ctx.lineWidth=5;
       if (this.game.can.held) {
         const workingCan = this.game.isWorkingCan();
@@ -380,12 +388,7 @@ export class Renderer {
 
     drawCan(ctx, x, y, facing=1, blocking=false, full=false) {
       ctx.save(); ctx.translate(x,y); if (blocking) ctx.rotate(-.18);
-      ctx.fillStyle='#edc323'; ctx.beginPath(); ctx.roundRect(-10,-15,20,30,4); ctx.fill();
-      ctx.strokeStyle='#6f5710'; ctx.lineWidth=2; ctx.stroke();
-      ctx.fillStyle='#142a27'; ctx.fillRect(-4,-12,8,6);
-      ctx.strokeStyle='#6f5710'; ctx.lineWidth=2.5; ctx.beginPath(); ctx.moveTo(-5,-13); ctx.lineTo(-5,-19); ctx.lineTo(5,-19); ctx.lineTo(5,-13); ctx.stroke();
-      ctx.fillStyle=full ? '#4fa2c8' : 'rgba(255,255,255,.28)'; ctx.fillRect(-6,full ? -1 : 5,12,full ? 12 : 6);
-      if (full) { ctx.strokeStyle='#dff6ff'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(-5,1); ctx.quadraticCurveTo(0,-1,5,1); ctx.stroke(); ctx.fillStyle='#dff6ff'; ctx.beginPath(); ctx.arc(5,-7,2.2,0,Math.PI*2); ctx.fill(); }
+      ctx.drawImage(full ? this.stamps.canFull : this.stamps.canEmpty,-14,-25,28,44);
       ctx.restore();
     }
 
@@ -401,22 +404,25 @@ export class Renderer {
       const p = this.game.player;
       const levelLabel = `L${this.game.level}  ${this.game.levelConfig().name}  •  ${this.game.levelCans}/${CANS_PER_LEVEL}`;
       ctx.save();
-      ctx.font = '950 20px system-ui';
-      const levelW = ctx.measureText(levelLabel).width + 19;
-      ctx.fillStyle = 'rgba(12,31,21,.72)';
-      ctx.beginPath(); ctx.roundRect(8, 55, levelW, 25, 10); ctx.fill();
-      ctx.fillStyle = '#fff1aa';
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(levelLabel, 18, 68);
+      ctx.font = 'bold 20px Georgia';
       const timeLabel = formatTime(this.game.elapsed);
-      ctx.font = '950 20px system-ui';
       const timeW = ctx.measureText(timeLabel).width + 20;
       const timeX = WORLD_W - timeW - 8;
-      ctx.fillStyle = 'rgba(12,31,21,.82)';
-      ctx.beginPath(); ctx.roundRect(timeX, 55, timeW, 25, 10); ctx.fill();
-      ctx.fillStyle = '#fff1aa';
+      const available = timeX - 16;
+      const fontSize = Math.min(20, 20 * (available - 19) / ctx.measureText(levelLabel).width);
+      ctx.font = `bold ${fontSize}px Georgia`;
+      const levelW = ctx.measureText(levelLabel).width + 19;
+      ctx.fillStyle = PAPER;
+      ctx.fillRect(8,8,levelW,25); ctx.strokeStyle=INDIGO; ctx.lineWidth=1; ctx.strokeRect(8,8,levelW,25);
+      ctx.fillStyle = INDIGO;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(levelLabel, 18, 21);
+      ctx.font = 'bold 20px Georgia';
+      ctx.fillStyle = INDIGO;
+      ctx.fillRect(timeX,8,timeW,25);
+      ctx.fillStyle = PAPER;
       ctx.textAlign = 'center';
-      ctx.fillText(timeLabel, timeX + timeW / 2, 68);
+      ctx.fillText(timeLabel, timeX + timeW / 2, 21);
       ctx.restore();
       let prompt = '';
       if (this.game.state === 'playing') {
@@ -430,10 +436,10 @@ export class Renderer {
         else if (this.game.messageTimer > 0) prompt = this.game.message;
       }
       if (prompt) {
-        ctx.save(); ctx.font='900 14px system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.save(); ctx.font='bold 13px Georgia'; ctx.textAlign='center'; ctx.textBaseline='middle';
         const w=Math.min(390,ctx.measureText(prompt).width+28);
-        ctx.fillStyle='rgba(12,31,21,.79)'; ctx.beginPath(); ctx.roundRect((WORLD_W-w)/2,17,w,31,13); ctx.fill();
-        ctx.fillStyle='#fff6cb'; ctx.fillText(prompt,WORLD_W/2,33);
+        ctx.fillStyle=INDIGO; ctx.fillRect((WORLD_W-w)/2,41,w,25);
+        ctx.fillStyle=PAPER; ctx.fillText(prompt,WORLD_W/2,54,w-14);
         ctx.restore();
       }
       const progress = this.game.can.fill || this.game.can.pour;

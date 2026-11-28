@@ -5,6 +5,7 @@ import { startGameLoop } from './loop.js';
 import { Renderer } from './renderer.js';
 import { createRecordStore } from './storage.js';
 import { createGameUI } from './ui.js';
+import { decorateControls, loadArtPack } from './art.js';
 
 const $ = (id) => document.getElementById(id);
 const game = new Game({
@@ -14,6 +15,9 @@ const game = new Game({
 game.attachRenderer(new Renderer($('game'), game));
 const ui = createGameUI(game);
 const controls = createGameControls(game, { clicky: CLICKY_TEST });
+decorateControls();
+const art = loadArtPack();
+art.ready.then(() => { game.renderer.art = art; game.renderer.buildStaticLayers(); });
 game.controls = controls;
 game.cancelControlTouches = reason => controls.releaseAll(reason);
 game.showOverlay = ui.showOverlay;
