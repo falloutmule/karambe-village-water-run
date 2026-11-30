@@ -24,8 +24,8 @@ const browser = await chromium.launch({channel:'chrome',headless:true});
 const contexts=[], checks=[], errors=[], external=[];
 const check = (condition,name) => { assert.ok(condition,name); checks.push(name); };
 const proof={build:manifest.buildId,checks,errors,external,viewports:[]};
-async function session(width=390,height=844) {
-  const context=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true});
+async function session(width=390,height=844,deviceScaleFactor=1) {
+  const context=await browser.newContext({viewport:{width,height},deviceScaleFactor,isMobile:true,hasTouch:true});
   contexts.push(context);
   await context.addInitScript(() => {
     window.requestAnimationFrame=()=>0;
@@ -72,7 +72,12 @@ try {
     await page.evaluate(n=> { CR.game.startLevel(n); CR.game.render(); },level);
     await page.screenshot({path:`${root}/level-${level}.png`});
   }
-  const poses = ['carry','fill','pour','block','walk-a','walk-b','climb','jump','chimp-windup','chimp-recover','bridge-warning','bridge-collapsed','snake-crushed','sunset'];
+  const expectedPlayer = {
+    carry:'carry', fill:'work', pour:'work', block:'block', 'walk-a':'walkA', 'walk-b':'walkB',
+    'carry-a':'carryA', 'carry-b':'carryB', climb:'climb', 'climb-b':'climbB',
+    'unladen-climb':'climbB', jump:'jump', 'carry-jump':'carryJump'
+  };
+  const poses = [...Object.keys(expectedPlayer),'chimp-windup','chimp-recover','bridge-warning','bridge-collapsed','snake-crushed','sunset'];
   for (const pose of poses) {
     await page.evaluate(mode=> {
       const game=CR.game; game.startLevel(3);
@@ -81,11 +86,24 @@ try {
       if (mode==='fill') { p.x=60; p.platform=5; p.y=game.surfaceY(5,60); game.can.fill=.55; game.canPress={time:.6,context:'fill'}; }
       if (mode==='pour') { game.can.full=true; p.x=60; p.platform=0; p.y=game.surfaceY(0,60); game.can.pour=.6; game.canPress={time:.6,context:'pour'}; }
       if (mode==='block') { p.x=220; p.platform=1; p.y=game.surfaceY(1,220); p.blocking=true; game.rocks.push({x:258,y:p.y-18,r:12,spin:.4}); }
-      if (mode==='walk-a' || mode==='walk-b') { p.x=225; p.platform=1; p.y=game.surfaceY(1,225); p.vx=120; p.step=mode==='walk-a' ? Math.PI/2 : Math.PI*1.5; }
-      if (mode==='climb') { p.x=420; p.y=225; p.climbing={}; p.grounded=false; }
-      if (mode==='jump') { p.x=240; p.y=300; p.grounded=false; p.vx=120; }
-      if (mode==='chimp-windup') game.chimp.phase='windup';
-      if (mode==='chimp-recover') game.chimp.phase='recover';
+      if (['walk-a','walk-b','carry-a','carry-b'].includes(mode)) {
+        game.can.held=mode.startsWith('carry');
+        p.x=225; p.platform=1; p.y=game.surfaceY(1,225); p.vx=120;
+        p.step=mode.endsWith('-a') ? Math.PI/2 : Math.PI*1.5;
+      }
+      if (['climb','climb-b','unladen-climb'].includes(mode)) {
+        game.can.held=mode!=='unladen-climb';
+        p.x=420; p.y=225; p.climbing={}; p.grounded=false;
+        p.step=mode==='climb' ? Math.PI/2 : Math.PI*1.5;
+      }
+      if (mode==='jump' || mode==='carry-jump') {
+        game.can.held=mode==='carry-jump';
+        p.x=145; p.platform=1; p.y=game.surfaceY(1,p.x);
+        game.jump();
+        for (let i=0;i<14;i++) game.update(1/60);
+      }
+      if (mode==='chimp-windup') { game.chimp.phase='windup'; game.chimp.timer=.12; }
+      if (mode==='chimp-recover') { game.chimp.phase='recover'; game.chimp.timer=.25; }
       if (mode==='bridge-warning') { game.bridge.state='warning'; game.bridge.shake=.3; }
       if (mode==='bridge-collapsed') game.bridge.state='collapsed';
       if (mode==='snake-crushed') { game.snakes[0].squashed=true; game.can.held=false; game.can.full=true; game.can.platform=1; game.can.x=game.snakes[0].x; }
@@ -94,7 +112,48 @@ try {
     },pose);
     await page.screenshot({path:`${root}/${pose}.png`});
     check(await page.evaluate(()=>CR.runFullSelfCheck().pass),`${pose}: illustrated state renders without simulation writes`);
+    if (expectedPlayer[pose]) {
+      const draws=await page.evaluate(()=> {
+        const game=CR.game, renderer=game.renderer;
+        const ctx=document.createElement('canvas').getContext('2d');
+        const layers=[];
+        ctx.drawImage=(image,...args)=> {
+          if (image===renderer.stamps.canEmpty || image===renderer.stamps.canFull) layers.push('jug');
+          const match=Object.entries(renderer.art.playerFrames).find(([,f])=>
+            image===f.image && args[0]===f.sx && args[1]===f.sy);
+          if (match) layers.push(match[0]);
+        };
+        renderer.drawPlayer(ctx);
+        return {layers, held:game.can.held};
+      });
+      const expected=draws.held ? ['jug',expectedPlayer[pose]] : [expectedPlayer[pose]];
+      check(JSON.stringify(draws.layers)===JSON.stringify(expected),`${pose}: renderer draws ${expected.join(' then ')}`);
+    }
   }
+  const throwErrors=await page.evaluate(()=> {
+    const game=CR.game, renderer=game.renderer;
+    const ctx=document.createElement('canvas').getContext('2d');
+    let center;
+    ctx.drawImage=(image,x,y,w,h)=> {
+      if (image===renderer.stamps.rock) center=ctx.getTransform().transformPoint({x:x+w/2,y:y+h/2});
+    };
+    game.startLevel(3);
+    game.chimp.phase='windup'; game.chimp.timer=0;
+    renderer.drawChimp(ctx);
+    const held=center;
+    game.updateChimp(1/60);
+    renderer.drawRocks(ctx);
+    const release=Math.hypot(held.x-center.x,held.y-center.y);
+    const rock=game.rocks[0];
+    while (rock.state==='thrown' && rock.t<.5) game.updateRocks(1/60);
+    renderer.drawRocks(ctx);
+    const flight=Math.hypot(rock.x-center.x,rock.y-center.y);
+    while (rock.state==='thrown') game.updateRocks(1/60);
+    renderer.drawRocks(ctx);
+    return {release,flight,landing:Math.hypot(rock.x-center.x,rock.y-center.y),state:rock.state};
+  });
+  check(throwErrors.release<.01 && throwErrors.flight<.01 && throwErrors.landing<.01 &&
+    throwErrors.state==='rolling','windup meets the first thrown frame and rock rejoins its real trajectory before landing');
   await page.evaluate(()=> { CR.game.pause(); CR.game.showOverlay('pause'); });
   await page.screenshot({path:`${root}/pause.png`});
   await page.evaluate(()=> { const game=CR.game; game.startLevel(1); game.elapsed=82.5; game.canSplits=[27,26,29.5]; game.levelCans=3; game.completeLevel(); });
@@ -111,29 +170,68 @@ try {
   check(await page.locator('#secondaryBtn').getAttribute('aria-expanded')==='true','illustrated help keeps its accessible disclosure state');
   await page.locator('#volumeSlider').scrollIntoViewIfNeeded();
   check(await page.locator('#volumeSlider').isVisible() && (await page.locator('#volumeSlider').boundingBox()).height>=44,'settings remain reachable with a 44-pixel slider touch target');
-  const playingPage=await session();
+  const playingPage=await session(390,844,2.5);
+  await playingPage.page.addInitScript(() => {
+    const read = CanvasRenderingContext2D.prototype.getImageData;
+    window.artPixelReads = 0;
+    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      window.artPixelReads++;
+      return read.apply(this, args);
+    };
+  });
   await playingPage.page.goto(`${base}/?dev=1&clicky=1`); await ready(playingPage.page);
   await playingPage.page.locator('#primaryBtn').click();
+  await playingPage.page.evaluate(()=>CR.game.render());
+  await playingPage.page.screenshot({path:`${root}/game-390-dpr2.5.png`});
   const measurements=await playingPage.page.evaluate(()=> {
     const game=CR.game, stamps=game.renderer.stamps;
     const art=game.renderer.art;
     const frames=[...Object.values(art.playerFrames),...Object.values(art.chimpFrames)];
-    const footErrors=frames.map(frame=> {
-      const c=frame.image,pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-      let bottom=0;
-      for(let y=0;y<c.height;y++) for(let x=0;x<c.width;x++) if(pixels[(y*c.width+x)*4+3]>16) bottom=Math.max(bottom,y);
-      return Math.abs(frame.y+(bottom+1)/c.height*frame.height);
+    const startupPixelReads = window.artPixelReads;
+    const sheets = [...new Set(frames.map(frame => frame.image))];
+    const scratch = document.createElement('canvas');
+    const read = scratch.getContext('2d', { willReadFrequently: true });
+    const samples = frames.map(({image, sx, sy, sw, sh, y, height}) => {
+      scratch.width = sw; scratch.height = sh;
+      read.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
+      const pixels = read.getImageData(0, 0, sw, sh).data;
+      let bottom = -1, opaque = 0, clipped = false;
+      for (let row = 0; row < sh; row++) for (let col = 0; col < sw; col++) {
+        if (pixels[(row * sw + col) * 4 + 3] <= 16) continue;
+        opaque++;
+        bottom = row;
+        if (!row || !col || row === sh - 1 || col === sw - 1) clipped = true;
+      }
+      const inside = sx >= 0 && sy >= 0 && sx + sw <= image.naturalWidth && sy + sh <= image.naturalHeight;
+      return { intact: inside && !clipped && opaque > 100, footError: Math.abs(y + (bottom + 1) / sh * height) };
     });
-    return {backgroundWidth:art.landscape.naturalWidth,backgroundHeight:art.landscape.naturalHeight,stampBytes:Object.values(stamps).reduce((sum,c)=>sum+c.width*c.height*4,0)+frames.reduce((sum,f)=>sum+f.image.width*f.image.height*4,0),actorSheetBytes:art.actorSheets.reduce((sum,i)=>sum+i.naturalWidth*i.naturalHeight*4,0),playerFrames:Object.keys(art.playerFrames),chimpFrames:Object.keys(art.chimpFrames),maxFootError:Math.max(...footErrors)};
+    return {
+      backgroundWidth: art.landscape.naturalWidth, backgroundHeight: art.landscape.naturalHeight,
+      stampBytes: Object.values(stamps).reduce((sum, image) => sum + image.width * image.height * 4, 0),
+      actorSheetBytes: sheets.reduce((sum, image) => sum + image.naturalWidth * image.naturalHeight * 4, 0),
+      sheetSizes: sheets.map(image => [image.naturalWidth, image.naturalHeight]),
+      sharedAtlasCount: sheets.filter(image => image instanceof HTMLImageElement).length,
+      startupPixelReads, intact: samples.every(sample => sample.intact),
+      playerFrames: Object.keys(art.playerFrames), chimpFrames: Object.keys(art.chimpFrames),
+      maxFootError: Math.max(...samples.map(sample => sample.footError))
+    };
   });
   const images=await page.evaluate(()=> [...document.images].map(i=>({width:i.naturalWidth,height:i.naturalHeight})));
   const backgroundBytes=measurements.backgroundWidth*measurements.backgroundHeight*4;
   const decodedBytes=images.reduce((sum,i)=>sum+i.width*i.height*4,backgroundBytes+measurements.stampBytes+measurements.actorSheetBytes);
-  check(measurements.playerFrames.length===9 && measurements.chimpFrames.length===3,'all illustrated player and chimp poses decode into cached frames');
-  check(measurements.maxFootError<1,'every rendered sprite keeps its feet within one world unit of the simulation anchor');
+  const playerPoseNames = ['idle','walkA','walkB','carry','carryA','carryB','work','block','climb','jump','carryJump','climbB'];
+  const chimpPoseNames = ['idle','windup','recover'];
+  check(measurements.playerFrames.length === playerPoseNames.length && playerPoseNames.every(name => measurements.playerFrames.includes(name)) &&
+    measurements.chimpFrames.length === chimpPoseNames.length && chimpPoseNames.every(name => measurements.chimpFrames.includes(name)),
+    'all twelve player and three chimp poses decode');
+  check(measurements.sharedAtlasCount===2 && measurements.sheetSizes.length===2 && measurements.startupPixelReads===0,'poses share two atlas images and boot performs zero canvas pixel readbacks');
+  check(measurements.intact,'each padded source rectangle contains a complete visible pose');
+  check(measurements.maxFootError<1,'every packed pose preserves its authored foot baseline within one world unit');
   const embeddedBytes=[...html.matchAll(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/g)].reduce((n,m)=>n+m[0].length,0)+fs.statSync('src/assets/title.svg').size;
   check(embeddedBytes<=2_000_000 && decodedBytes<16*1024*1024,'embedded and decoded artwork fit the phone asset budgets');
-  proof.budget={embeddedBytes,decodedBytes};
+  const actorEncodedBytes = ['player','chimp'].reduce((bytes, actor) => bytes + fs.statSync(`src/assets/${actor}-poses.webp`).size, 0);
+  check(actorEncodedBytes<350_000 && measurements.actorSheetBytes<2_700_000,'actor textures stay within the compact atlas download and decoded budgets');
+  proof.budget={embeddedBytes,decodedBytes,actorEncodedBytes};
   proof.actors=measurements;
 
   // The actual downloaded-format artifact must contain and decode every image offline.
@@ -149,22 +247,23 @@ try {
   check(await fallback.page.evaluate(()=>CR.runFullSelfCheck().pass && CR.game.state==='playing'),'failed scenery decode retains a playable fallback');
   check(await fallback.page.evaluate(()=>!CR.game.renderer.art.playerFrames&&!CR.game.renderer.art.chimpFrames),'corrupted actor sheets retain functional drawing fallbacks');
   const details=await playingPage.page.evaluate(()=> {
-    const canvas=document.createElement('canvas');canvas.width=780;canvas.height=620;
-    const ctx=canvas.getContext('2d');ctx.fillStyle='#f2e5c5';ctx.fillRect(0,0,780,620);
+    const canvas=document.createElement('canvas');canvas.width=780;canvas.height=864;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#f2e5c5';ctx.fillRect(0,0,780,864);
     const game=CR.game,renderer=game.renderer;
     ctx.fillStyle='#253e53';ctx.font='bold 16px Georgia';ctx.textAlign='center';
-    const poses=['Carrying','Blocking','Climbing','Chimp — idle','Chimp — windup','Chimp — release'];
-    for(let i=0;i<6;i++) {
+    const poses=['Carrying','Jump','Loaded jump','Blocking','Climb — reach','Climb — pull','Chimp — idle','Chimp — windup','Chimp — release'];
+    for(let i=0;i<poses.length;i++) {
       game.startLevel(3);const p=game.player;
-      const x=130+(i%3)*260,y=i<3?292:590;
-      ctx.fillText(poses[i],x,i<3?22:326);
-      if(i===1)p.blocking=true;
-      if(i===2){p.climbing={};p.grounded=false;}
-      if(i===4)game.chimp.phase='windup';
-      if(i===5)game.chimp.phase='recover';
+      const row=Math.floor(i/3), x=130+(i%3)*260, y=262+row*280;
+      ctx.fillText(poses[i],x,22+row*280);
+      if(i===1 || i===2){p.grounded=false;game.can.held=i===2;}
+      if(i===3)p.blocking=true;
+      if(i===4 || i===5){p.climbing={};p.grounded=false;p.step=i===4 ? 1 : 4;}
+      if(i===7){game.chimp.phase='windup';game.chimp.timer=.12;}
+      if(i===8){game.chimp.phase='recover';game.chimp.timer=.25;}
       ctx.save();ctx.translate(x,y);ctx.scale(2.5,2.5);
-      if(i<3){ctx.translate(-p.x,-p.y);renderer.drawPlayer(ctx);}
-      else {ctx.translate(-420,-130);renderer.drawChimp(ctx);}
+      if(i<6){ctx.translate(-p.x,-p.y);renderer.drawPlayer(ctx);}
+      else {ctx.translate(-420,-130);renderer.drawChimpPerch(ctx);renderer.drawChimp(ctx);}
       ctx.restore();
     }
     return canvas.toDataURL('image/png');
@@ -172,7 +271,7 @@ try {
   fs.writeFileSync(`${root}/actor-details.png`,Buffer.from(details.split(',')[1],'base64'));
   // Contact sheets are presentation artifacts; game verification above uses the HTTP release.
   const gallery=await browser.newPage({viewport:{width:800,height:890},deviceScaleFactor:1});
-  const beforeGame=fs.existsSync('test-results/actors1/before-game.png')?'test-results/actors1/before-game.png':'test-results/poster1/before-game.png';
+  const beforeGame='test-results/actors1/game-390.png';
   for (const [kind,before,after] of [['game',beforeGame,`${root}/game-390.png`],['menu','test-results/poster1/before-menu.png',`${root}/release-menu-390.png`]]) {
     if (!fs.existsSync(before)) continue; // Historical comparison is optional on a fresh CI clone.
     const uri=file=>`data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;

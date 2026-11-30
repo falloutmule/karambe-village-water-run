@@ -1,10 +1,43 @@
 # Village-poster artwork
 
-Current character refinement: `karambe-actors1`. The player and chimp now use
-full-body illustrated sprite poses referenced directly to the menu illustration.
-The historical poster refresh below describes the surrounding artwork.
+## Movement and props in `karambe-actors2`
 
-## Character refinement
+The carrier has separate unladen and loaded jump silhouettes. A reach and a
+bent-arm pull alternate on the ladder. The crown follows the player's movement
+as the feet tuck. The short ochre jug sits behind the boy's steadying hand, tilts
+around the grip while pouring, and shows a blue water band and pale drop when full.
+
+The chimp now prepares the throw with both feet on a cut stump. The stone leaves
+the hands at the same size and position as the first frame of flight. The
+illustrated arc meets the simulated path in the first half of flight. Rolling
+and ladder hazards use the simulation position throughout. Reduced motion keeps
+the chimp's posed silhouette steady.
+
+The additional movement master is `src/assets/masters/player-movement.png`.
+The built-in ImageGen used the menu poster and existing player sheet. Its initial
+ladder frame repeated the reach. A second edit produced the mid-pull pose.
+Both prompts are recorded in `src/assets/actor-prompts.json`. The jug, stone
+and stump are drawn in the game's print palette with Canvas paths.
+
+To regenerate the two packed WebP files and their rectangle/pivot data, run
+`python tools/pack-actors.py` with Pillow installed. The game and normal build
+use the committed atlases. All 15 poses draw directly from two images. The art
+test checks the rendered source rectangles, alpha gutters, support-foot anchors,
+prop layering, launch continuity, offline decoding and drawing fallbacks.
+
+| Measured cost | actors1 | actors2 |
+| --- | ---: | ---: |
+| Actor poses | 12 | 15 |
+| Encoded actor WebP bytes | 456,738 | 209,316 |
+| Decoded actor sheet and pose surface bytes (RGBA) | 4,857,808 | 1,792,180 |
+| Sprite pixels read back on startup | 897,024 | 0 |
+| Separate pose canvases | 12 | 0 |
+
+RGBA figures count the pixel dimensions of the images and canvases the game
+retains. They do not measure total browser memory. Checks and screenshots for
+this version live under the ignored `test-results/actors2/` directory.
+
+## First illustrated actors in `karambe-actors1`
 
 Original transparent masters are `src/assets/masters/player-poses.png` and
 `chimp-poses.png`. Exact generation and stride-correction prompts are in
@@ -25,7 +58,7 @@ climbing fingertips and wide throwing arm. These operations happen once during
 loading; render reads pre-cached poses. The measured maximum foot-anchor error
 across all 12 cached poses is 0.213 world units.
 
-Current combined artwork URLs occupy 1,078,323 bytes. Decoded artwork, sheets and
+In actors1 the combined artwork URLs occupied 1,078,323 bytes. Decoded artwork, sheets and
 cached parts total 12,777,804 bytes, within the existing 2 MB / 16 MiB budgets.
 `test:art` now passes 43 checks, including walking, climbing, jumping, windup,
 release, cached pose counts, ground alignment and corrupted actor-sheet fallback.

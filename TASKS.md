@@ -47,3 +47,13 @@ device verdict. Engineering proofs and before/after comparisons are ignored unde
 
 Current character proofs are in ignored `test-results/actors1/`. Physical Samsung
 appearance/performance acceptance remains pending the user's device verdict.
+
+## Character movement and sprite loading
+
+- [x] Add two airborne poses and a second ladder step to the menu-matched carrier.
+- [x] Align the jug with the player's hands and the falling stone with the chimp's release.
+- [x] Pack 15 poses into two shared images and remove startup sprite pixel scans.
+- [x] Check the rendered poses, handoff, phone layouts, offline file and fallbacks.
+
+Build `karambe-actors2`. Phone-size proofs and the comparison against actors1
+are under ignored `test-results/actors2/`. Physical Samsung acceptance is pending.

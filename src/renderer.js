@@ -5,6 +5,32 @@ import {
 } from './game.js';
 import { createIllustrations, drawActorFrame, INK, PAPER, INDIGO } from './illustration.js';
 
+const CHIMP_X = 420, CHIMP_FEET_Y = 130;
+const CAN_SCALE = .82;
+const CAN_GRIP_TO_BASE = 25 * CAN_SCALE;
+
+// Crown position relative to each carrying pose's waist pivot and upper bound.
+// Climbing fingertips extend above the hair and should overlap the jug.
+const crownSeats = {
+  carry: [-4, 3], carryA: [-1, 3], carryB: [-1, 3],
+  carryJump: [0, 3.5], climb: [-5, 6], climbB: [0, 1]
+};
+
+// The airborne and bent-knee frames have shorter silhouettes. Align their
+// crowns with the planted poses so the feet pull up naturally.
+const tuckedPoseOffsets = { jump: [0, -17], carryJump: [0, -13], climbB: [-3, -11.5] };
+
+function playerPose(player, held, working) {
+  if (player.blocking) return 'block';
+  if (working) return 'work';
+  const leading = Math.sin(player.step) >= 0;
+  if (player.climbing) return leading ? 'climb' : 'climbB';
+  if (!player.grounded) return held ? 'carryJump' : 'jump';
+  if (Math.abs(player.vx) <= 8) return held ? 'carry' : 'idle';
+  if (held) return leading ? 'carryA' : 'carryB';
+  return leading ? 'walkA' : 'walkB';
+}
+
 export class Renderer {
   constructor(canvas, game) {
     this.game = game;
@@ -36,10 +62,20 @@ export class Renderer {
       background.lineCap = terrain.lineCap = 'round';
       background.lineJoin = terrain.lineJoin = 'round';
       this.drawBackground(background);
+      this.drawChimpPerch(terrain);
       this.drawVillage(terrain);
       this.drawMountainPaths(terrain);
       this.drawPuddle(terrain);
       this.drawTank(terrain);
+    }
+
+    setArt(art) {
+      this.art = art;
+      if (art.landscape) {
+        const background = this.staticBackground.getContext('2d');
+        background.clearRect(0, 0, WORLD_W, WORLD_H);
+        this.drawBackground(background);
+      }
     }
 
     render() {
@@ -60,11 +96,11 @@ export class Renderer {
       if (this.game.hasSnakes()) this.drawSnakes(ctx);
       if (this.game.hasRocks()) this.drawRocks(ctx);
       if (!this.game.respawning && !this.game.can.held) {
-        const canY = this.game.surfaceY(this.game.can.platform, this.game.can.x) - 18 - this.game.can.dropLift * 34;
+        const canY = this.game.surfaceY(this.game.can.platform, this.game.can.x) - CAN_GRIP_TO_BASE - this.game.can.dropLift * 34;
         ctx.save();
         ctx.translate(this.game.can.x, canY);
         if (this.game.can.hitFlash > 0) ctx.rotate(Math.sin(this.game.elapsed * 48) * .16 * (this.game.can.hitFlash / .35));
-        this.drawCan(ctx, 0, 0, 1, false, this.game.can.full);
+        this.drawCan(ctx, 0, 0, this.game.can.full);
         ctx.restore();
       }
       this.drawPlayer(ctx);
@@ -297,34 +333,70 @@ export class Renderer {
       ctx.restore();
     }
 
+    drawChimpPerch(ctx) {
+      ctx.save();
+      ctx.translate(CHIMP_X, CHIMP_FEET_Y);
+      // The trunk roots into the hillside behind the playable top terrace.
+      const trunk = new Path2D('M-31 -2 Q-15 -8 28 -4 L33 -1 Q24 14 23 26 L34 19 L39 21 L25 36 Q22 51 29 59 L47 70 L37 71 L20 66 L24 75 L10 73 L1 64 L-13 73 L-26 74 L-16 63 Q-9 52 -12 37 Q-15 19 -31 -2Z');
+      ctx.fillStyle = '#be9970';
+      ctx.strokeStyle = '#765c46';
+      ctx.lineWidth = 1.6;
+      ctx.fill(trunk);
+      ctx.stroke(trunk);
+      ctx.fillStyle = '#a3805d';
+      ctx.fill(new Path2D('M-24 2 L-12 5 Q0 26 -4 46 Q-7 63 -18 70 L-10 60 Q-7 40 -15 22Z M13 12 L22 3 Q18 20 19 35 L23 29 Q17 49 22 59 L19 62 Q12 49 13 35Z'));
+      ctx.strokeStyle = '#e0bb8b';
+      ctx.lineWidth = 1.4;
+      ctx.stroke(new Path2D('M-16 10 Q-9 18 -7 30 M-4 16 Q4 29 3 48 M3 52 L-1 62 M8 11 L8 22 M11 43 Q10 58 17 66 M25 59 L32 64'));
+      ctx.fillStyle = '#c59864';
+      ctx.strokeStyle = INK;
+      const cut = new Path2D('M-32 -2 Q-23 -7 -10 -6 Q8 -9 26 -5 L33 -1 Q28 4 12 5 Q-7 8 -25 3Z');
+      ctx.fill(cut);
+      ctx.stroke(cut);
+      ctx.strokeStyle = '#8c6548';
+      ctx.lineWidth = 1;
+      ctx.stroke(new Path2D('M-24 -1 Q-6 -6 17 -3 Q24 -2 25 0 M-18 1 Q-2 5 15 1 Q19 -1 6 -1 M-31 -2 L-19 0'));
+      ctx.restore();
+    }
+
+    chimpRockY() {
+      const windup = this.art?.chimpFrames?.windup;
+      return windup ? windup.y + 4 : -69;
+    }
+
     drawChimp(ctx) {
       const c = this.game.chimp;
-      const x = 420, y = 99;
-      ctx.save(); ctx.translate(x,y);
-      ctx.fillStyle='#6b4b32'; ctx.fillRect(-38,25,76,12);
-      ctx.fillStyle='#8b6941'; ctx.fillRect(-34,24,68,4);
-      const active = this.game.hasRocks();
-      const bounce = this.game.reducedMotion ? 0 : active && c.phase === 'windup' ? -3 : Math.sin(this.game.elapsed*3)*1.2;
-      ctx.translate(0,bounce);
+      const phase = this.game.hasRocks() ? c.phase : 'idle';
+      ctx.save();
+      ctx.translate(CHIMP_X, CHIMP_FEET_Y);
+      if (!this.game.reducedMotion) {
+        if (phase === 'windup') {
+          // Settle into the authored overhead pose before letting go.
+          ctx.scale(1, 1 - .065 * clamp((c.timer - .34) / .24, 0, 1));
+        } else if (phase === 'recover') {
+          // Shear around the feet so both stay planted through the follow-through.
+          ctx.transform(1, 0, .07 * clamp(c.timer / .32, 0, 1), 1, 0, 0);
+        } else {
+          ctx.scale(1, 1 + Math.sin(this.game.elapsed * 2.5) * .008);
+        }
+      }
       if(this.art?.chimpFrames) {
-        const phase=active ? c.phase : 'idle';
         const frame=this.art.chimpFrames[phase] || this.art.chimpFrames.idle;
-        ctx.translate(0,31);
         drawActorFrame(ctx,frame);
-        if(active && phase==='windup') ctx.drawImage(this.stamps.rock,-11,frame.y-7,22,22);
-        ctx.restore();
-        return;
-      }
-      ctx.strokeStyle='#3a251d'; ctx.lineWidth=8;
-      ctx.beginPath(); ctx.moveTo(-14,18); ctx.lineTo(-25,31); ctx.moveTo(14,18); ctx.lineTo(25,31); ctx.stroke();
-      ctx.drawImage(this.stamps.chimp,-25,-32,50,64);
-      ctx.strokeStyle='#3e2d26'; ctx.lineWidth=8;
-      if (active && c.phase === 'windup') {
-        ctx.beginPath(); ctx.moveTo(-10,0); ctx.lineTo(-18,-24); ctx.moveTo(10,0); ctx.lineTo(18,-24); ctx.stroke();
-        ctx.drawImage(this.stamps.rock,-11,-49,22,22);
       } else {
-        ctx.beginPath(); ctx.moveTo(-10,0); ctx.lineTo(-21,14); ctx.moveTo(10,0); ctx.lineTo(21,14); ctx.stroke();
+        ctx.save(); ctx.translate(0,-31);
+        ctx.strokeStyle='#3a251d'; ctx.lineWidth=8;
+        ctx.beginPath(); ctx.moveTo(-14,18); ctx.lineTo(-25,31); ctx.moveTo(14,18); ctx.lineTo(25,31); ctx.stroke();
+        ctx.drawImage(this.stamps.chimp,-25,-32,50,64);
+        ctx.strokeStyle='#3e2d26'; ctx.lineWidth=8;
+        if (phase === 'windup') {
+          ctx.beginPath(); ctx.moveTo(-10,0); ctx.lineTo(-18,-24); ctx.moveTo(10,0); ctx.lineTo(18,-24); ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.moveTo(-10,0); ctx.lineTo(-21,14); ctx.moveTo(10,0); ctx.lineTo(21,14); ctx.stroke();
+        }
+        ctx.restore();
       }
+      if (phase === 'windup') ctx.drawImage(this.stamps.rock, -10.5, this.chimpRockY() - 10.5, 21, 21);
       ctx.restore();
     }
 
@@ -351,7 +423,15 @@ export class Renderer {
 
     drawRocks(ctx) {
       for (const r of this.game.rocks) {
-        ctx.save(); ctx.translate(r.x,r.y); ctx.rotate(r.spin);
+        let x = r.x, y = r.y;
+        // Leave the illustrated hands, then meet the simulated arc during
+        // the first half of flight, well before any collidable state.
+        if (r.state === 'thrown' && r.t < .46) {
+          const handWeight = (1 - r.t / .46) ** 2;
+          x += (CHIMP_X - r.sx) * handWeight;
+          y += (CHIMP_FEET_Y + this.chimpRockY() - r.sy) * handWeight;
+        }
+        ctx.save(); ctx.translate(x,y); ctx.rotate(r.spin);
         ctx.drawImage(this.stamps.rock,-r.r,-r.r,r.r*2,r.r*2);
         ctx.restore();
       }
@@ -363,24 +443,30 @@ export class Renderer {
       const blink = p.invuln > 0 && Math.floor(p.invuln*14)%2===0;
       if (blink) return;
       ctx.save(); ctx.translate(p.x,p.y); ctx.scale(p.facing,1);
-      const walk = p.grounded && !p.climbing ? Math.sin(p.step) : 0;
       const climbing = !!p.climbing;
-      if(this.art?.playerFrames) {
-        const frames=this.art.playerFrames;
-        const moving=climbing || !p.grounded || Math.abs(p.vx)>8;
-        const stride=Math.sin(p.step)>=0;
-        const working=this.game.isWorkingCan();
-        const pose=p.blocking ? 'block' : working ? 'work' : climbing ? 'climb' : this.game.can.held ? moving ? stride ? 'carryA' : 'carryB' : 'carry' : moving ? stride ? 'walkA' : 'walkB' : 'idle';
-        const frame=frames[pose];
-        drawActorFrame(ctx,frame);
-        if(this.game.can.held) {
-          if(p.blocking) this.drawCan(ctx,28,-34,1,true,this.game.can.full);
-          else if(working) this.drawCan(ctx,22,-12,1,false,this.game.can.full);
-          else this.drawCan(ctx,0,-75+(moving && p.grounded && !climbing ? Math.abs(walk)*1.2 : 0),1,false,this.game.can.full);
+      const can = this.game.can;
+      if (this.art?.playerFrames) {
+        const pose = playerPose(p, can.held, this.game.isWorkingCan());
+        const frame = this.art.playerFrames[pose];
+        const offset = tuckedPoseOffsets[pose];
+        if (offset) ctx.translate(offset[0], offset[1]);
+        if (can.held) {
+          if (pose === 'block') {
+            this.drawCan(ctx, 32, -50, can.full, -.14);
+          } else if (pose === 'work') {
+            const pouring = can.pour > 0;
+            const tilt = pouring ? .35 + Math.min(1, can.pour * 4) * .6 : -.12;
+            this.drawCan(ctx, pouring ? 29 : 25, -31, can.full, tilt);
+          } else {
+            const [x, inset] = crownSeats[pose];
+            this.drawCan(ctx, x, frame.y + inset - CAN_GRIP_TO_BASE, can.full);
+          }
         }
+        drawActorFrame(ctx, frame);
         ctx.restore();
         return;
       }
+      const walk = p.grounded && !climbing ? Math.sin(p.step) : 0;
       ctx.strokeStyle='#39251b'; ctx.lineWidth=6;
       if (climbing) {
         ctx.beginPath(); ctx.moveTo(-5,-14); ctx.lineTo(-11,4); ctx.moveTo(5,-14); ctx.lineTo(11,4); ctx.stroke();
@@ -394,16 +480,16 @@ export class Renderer {
         if (p.blocking) {
           ctx.beginPath(); ctx.moveTo(7,-34); ctx.lineTo(20,-35); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(-7,-34); ctx.lineTo(12,-29); ctx.stroke();
-          this.drawCan(ctx, 28, -34, 1, true, this.game.can.full);
+          this.drawCan(ctx, 27, -42, can.full, -.14);
         } else if (workingCan) {
           ctx.beginPath(); ctx.moveTo(7,-34); ctx.lineTo(17,-19); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(-7,-34); ctx.lineTo(9,-17); ctx.stroke();
-          this.drawCan(ctx, 22, -12, 1, false, this.game.can.full);
+          this.drawCan(ctx, 19, -21, can.full);
         } else {
           const headBob = p.grounded && !climbing ? Math.abs(walk) * 1.2 : 0;
           ctx.beginPath(); ctx.moveTo(7,-34); ctx.lineTo(9,-61-headBob); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(-7,-34); ctx.lineTo(-9,-61-headBob); ctx.stroke();
-          this.drawCan(ctx, 0, -75-headBob, 1, false, this.game.can.full);
+          this.drawCan(ctx, 0, -61-CAN_GRIP_TO_BASE-headBob, can.full);
         }
       } else {
         ctx.beginPath(); ctx.moveTo(7,-34); ctx.lineTo(14,-18); ctx.moveTo(-7,-34); ctx.lineTo(-13,-19); ctx.stroke();
@@ -411,9 +497,11 @@ export class Renderer {
       ctx.restore();
     }
 
-    drawCan(ctx, x, y, facing=1, blocking=false, full=false) {
-      ctx.save(); ctx.translate(x,y); if (blocking) ctx.rotate(-.18);
-      ctx.drawImage(full ? this.stamps.canFull : this.stamps.canEmpty,-14,-25,28,44);
+    drawCan(ctx, gripX, gripY, full, angle = 0) {
+      ctx.save(); ctx.translate(gripX, gripY);
+      if (angle) ctx.rotate(angle);
+      ctx.scale(CAN_SCALE, CAN_SCALE);
+      ctx.drawImage(full ? this.stamps.canFull : this.stamps.canEmpty, -16, -4, 32, 34);
       ctx.restore();
     }
 

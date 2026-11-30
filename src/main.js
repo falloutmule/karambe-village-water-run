@@ -17,7 +17,7 @@ const ui = createGameUI(game);
 const controls = createGameControls(game, { clicky: CLICKY_TEST });
 decorateControls();
 const art = loadArtPack();
-art.ready.then(() => { game.renderer.art = art; game.renderer.buildStaticLayers(); });
+art.ready.then(() => game.renderer.setArt(art));
 game.controls = controls;
 game.cancelControlTouches = reason => controls.releaseAll(reason);
 game.showOverlay = ui.showOverlay;

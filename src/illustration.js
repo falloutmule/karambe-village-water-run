@@ -14,67 +14,20 @@ function shape(ctx, path, fill, stroke = true) {
   ctx.fillStyle = fill; ctx.fill(p); if (stroke) ctx.stroke(p);
 }
 
-// Read the transparent sheet once. Every frame shares one scale; feet stay on
-// the simulation anchor while raised hands may extend above the standing head.
-export function createActorFrames(image, names, columns, rows, standingHeight = 64, pivot = 'center', rowCuts = Array.from({length:rows+1},(_,i)=>i/rows), columnCuts = Array.from({length:columns+1},(_,i)=>i/columns)) {
-  const sheet = document.createElement('canvas');
-  sheet.width=image.naturalWidth; sheet.height=image.naturalHeight;
-  const read=sheet.getContext('2d',{willReadFrequently:true});
-  read.drawImage(image,0,0);
-  const pixels=read.getImageData(0,0,sheet.width,sheet.height).data;
-  const rowBounds=rowCuts.map(cut=>Math.round(cut*sheet.height));
-  const columnBounds=columnCuts.map(cut=>Math.round(cut*sheet.width));
-  const bounds=names.map((name,index)=> {
-    const row=Math.floor(index/columns);
-    const col=index%columns,cx=columnBounds[col],cy=rowBounds[row];
-    const cellW=columnBounds[col+1]-cx,cellH=rowBounds[row+1]-cy;
-    let left=Math.ceil(cellW),top=Math.ceil(cellH),right=-1,bottom=-1,foreground=0,transparent=0;
-    for(let y=0;y<Math.floor(cellH);y++) for(let x=0;x<Math.floor(cellW);x++) {
-      const alpha=pixels[((cy+y)*sheet.width+cx+x)*4+3];
-      if(alpha===0) transparent++;
-      if(alpha>16) {left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);foreground++;}
-    }
-    if(foreground<100 || transparent<cellW*cellH*.2 || left<1 || top<1 || right>=cellW-1 || bottom>=cellH-1) throw Error(`Invalid transparent actor frame: ${name} [${left},${top},${right},${bottom}] in ${cellW}x${cellH}; alpha ${foreground}/${transparent}`);
-    let pivotX=cellW/2;
-    if(pivot==='waist') {
-      // Indigo shorts locate the hips even when arms or a stride extend sideways.
-      const denim=[];
-      for(let y=top;y<=bottom;y++) for(let x=left;x<=right;x++) {
-        const i=((cy+y)*sheet.width+cx+x)*4;
-        if(pixels[i+3]>64 && pixels[i+2]-pixels[i]>10 && pixels[i+1]-pixels[i]>5 && pixels[i+2]>=pixels[i+1]) denim.push([x,y]);
-      }
-      if(denim.length) {
-        const topDenim=Math.min(...denim.map(p=>p[1])),bottomDenim=Math.max(...denim.map(p=>p[1]));
-        const waist=denim.filter(p=>p[1]<=topDenim+(bottomDenim-topDenim)*.28);
-        pivotX=waist.reduce((sum,p)=>sum+p[0],0)/waist.length;
-      }
-    } else if(pivot==='feet') {
-      let sum=0,count=0;
-      for(let y=Math.ceil(bottom-(bottom-top)*.04);y<=bottom;y++) for(let x=left;x<=right;x++) {
-        if(pixels[((cy+y)*sheet.width+cx+x)*4+3]>64) {sum+=x;count++;}
-      }
-      if(count) pivotX=sum/count;
-    }
-    return {name,cx,cy,cellW,cellH,left,top,right,bottom,pivotX,foreground,transparent};
-  });
-  const idle=bounds[0];
-  const scale=standingHeight/(idle.bottom-idle.top+1);
-  const frames={};
-  for(const box of bounds) {
-    // Two source pixels of transparent padding retain antialiased contour edges.
-    const left=Math.max(0,box.left-2),top=Math.max(0,box.top-2);
-    const sw=Math.min(box.cellW-left,box.right-left+3),sh=Math.min(box.cellH-top,box.bottom-top+3);
-    const width=sw*scale,height=sh*scale;
-    const canvas=document.createElement('canvas');
-    canvas.width=Math.ceil(width*3);canvas.height=Math.ceil(height*3);
-    canvas.getContext('2d').drawImage(image,box.cx+left,box.cy+top,sw,sh,0,0,canvas.width,canvas.height);
-    frames[box.name]={image:canvas,x:(left-box.pivotX)*scale,y:-(box.bottom+1-top)*scale,width,height,source:box};
+// Geometry is packed with the sheets at authoring time. All poses for an
+// actor share one decoded image and draw directly from their padded rectangles.
+export function createActorFrames(image, layout) {
+  if (image.naturalWidth !== layout.width || image.naturalHeight !== layout.height) {
+    throw new Error('Actor atlas dimensions differ from its frame layout');
   }
-  return frames;
+  return Object.fromEntries(Object.entries(layout.frames).map(([name, frame]) => [
+    name, { ...frame, image }
+  ]));
 }
 
-export function drawActorFrame(ctx,frame) {
-  ctx.drawImage(frame.image,frame.x,frame.y,frame.width,frame.height);
+export function drawActorFrame(ctx, frame) {
+  ctx.drawImage(frame.image, frame.sx, frame.sy, frame.sw, frame.sh,
+    frame.x, frame.y, frame.width, frame.height);
 }
 export function createIllustrations() {
   const player = stamp(34, 64, 17, 64, ctx => {
@@ -90,27 +43,30 @@ export function createIllustrations() {
     ctx.fillStyle = INK; ctx.fillRect(6,-52,1.5,2);
     ctx.stroke(new Path2D('M5-44L9-45M-8-51L-6-49'));
   });
-  const can = full => stamp(28, 44, 14, 25, ctx => {
-    shape(ctx, 'M-6-14V-21H5V-14H2V-18H-3V-14Z', '#b38629');
-    shape(ctx, 'M-9-15L8-15 11-10 10 14-9 15-11-10Z', '#e6b93f');
-    shape(ctx, 'M5-16V-20H10V-15Z', INK);
-    ctx.strokeStyle = '#ad7b26'; ctx.lineWidth = 1.5;
-    ctx.stroke(new Path2D('M-6-8L5 7M6-8L-5 7'));
-    ctx.fillStyle = full ? '#467b8d' : '#f6dfa1'; ctx.fillRect(-7,6,14,6);
+  const can = full => stamp(32, 34, 16, 17, ctx => {
+    // Low shoulders, an open handle and pressed metal ribs follow the menu poster.
+    shape(ctx, 'M-7-8L-5-14Q-4-15-2-15L3-15Q5-15 6-12L7-8H4L2-12H-2L-4-8Z', '#d99829');
+    shape(ctx, 'M7-9L8-13 12-12 11-8Z', '#795035');
+    shape(ctx, 'M-13-6Q-12-9-9-9L8-9 13-6 13 9 10 12-10 12Q-13 11-13 9Z', '#eba82c');
+    shape(ctx, 'M8-8L13-6 13 9 10 12 8 11Z', '#b67825', false);
+    ctx.strokeStyle='#845028'; ctx.lineWidth=1.1;
+    ctx.stroke(new Path2D('M-9-5L-5-1 1-1 5-5M-9 8L-5 3 1 3 5 7M9-5L10-3 10 6'));
+    ctx.strokeStyle='#f9d673'; ctx.lineWidth=1;
+    ctx.stroke(new Path2D('M-10-5L-10 2M-8-7L2-7M-6 9L2 9M-3 2H1'));
     if (full) {
-      ctx.strokeStyle = PAPER; ctx.lineWidth = 1;
-      ctx.stroke(new Path2D('M-6 8Q-2 6 1 8T6 8'));
-      shape(ctx, 'M0-8Q-7 0 0 1Q7 0 0-8Z', PAPER, false);
-    } else { ctx.strokeStyle='#ad7b26'; ctx.stroke(new Path2D('M-4 8H4')); }
-    ctx.strokeStyle = '#f6dfa1'; ctx.lineWidth = .8; ctx.stroke(new Path2D('M-8-10V3M-6-13H2'));
+      shape(ctx, 'M-12 5Q-8 3-4 5T4 5L8 4 8 11-10 11-12 10Z', '#36677b', false);
+      shape(ctx, 'M-2-5Q-3-2-5 0Q-8 5-3 6Q2 6 1 2Z', PAPER);
+      ctx.strokeStyle='#a3ccd1'; ctx.stroke(new Path2D('M-10 8L-7 8M1 8L4 7'));
+    }
   });
   const rock = stamp(32,32,16,16,ctx => {
-    shape(ctx,'M-13-7L-5-14 7-12 14-3 11 10 1 14-11 9-14 0Z','#7a8280');
-    shape(ctx,'M-13-7L-4-12 0-3-9 3Z','#a6aaa0',false);
-    shape(ctx,'M0-3L7-12 14-3 11 10 2 12Z','#52636a',false);
-    ctx.strokeStyle=PAPER; ctx.lineWidth=1;
-    ctx.stroke(new Path2D('M-6-8L-2-4-4 1M5 4L8 1'));
-    ctx.strokeStyle=INK; ctx.lineWidth=1.5; ctx.stroke(new Path2D('M-13-7L-5-14 7-12 14-3 11 10 1 14-11 9-14 0Z'));
+    shape(ctx,'M-13-5Q-12-9-7-12L-2-14 6-12Q10-11 12-6L14-2 12 5 8 11 2 13-5 13-12 7-14 2Z','#7c8175');
+    shape(ctx,'M-12-5L-6-11-1-12 5-10 2-7-3-7-8-2-12 0Z','#c1b693',false);
+    shape(ctx,'M-12 4L-6 6-3 9 3 8 8 1 12-3 11 5 7 10 1 12-5 11-10 8Z','#465760',false);
+    ctx.strokeStyle='#554d43'; ctx.lineWidth=1.1;
+    ctx.stroke(new Path2D('M-9 1L-4-4 0-4M-5 4L-2 1 2 0 5-5M4 5L7 1M7 6L10 2'));
+    ctx.strokeStyle='#e1d3ac'; ctx.lineWidth=1.1;
+    ctx.stroke(new Path2D('M-10-5L-7-8-4-9M-7 0L-4-2M-1 4L2 2'));
   });
   const chimp = stamp(50,64,25,32,ctx => {
     shape(ctx,'M-12-3Q-23 5-15 24L-5 30 8 29 17 20Q23 3 12-5Z','#554035');

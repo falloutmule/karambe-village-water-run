@@ -3,6 +3,7 @@ import landscapeUrl from './assets/landscape.webp';
 import titleUrl from './assets/title.svg';
 import playerUrl from './assets/player-poses.webp';
 import chimpUrl from './assets/chimp-poses.webp';
+import actorLayout from './assets/actor-frames.json';
 import { createActorFrames } from './illustration.js';
 
 const iconPaths = {
@@ -40,7 +41,7 @@ export function decorateControls() {
 
 // All URLs are inlined by the build. Decode once, with a playable fallback on failure.
 export function loadArtPack() {
-  const pack = { landscape: null, playerFrames:null, chimpFrames:null, actorSheets:[], failures: [], ready: null };
+  const pack = { landscape: null, playerFrames: null, chimpFrames: null, failures: [], ready: null };
   document.documentElement.dataset.artState = 'loading';
   async function decode(key, url, image = new Image()) {
     image.decoding = 'async';
@@ -48,24 +49,21 @@ export function loadArtPack() {
     try { await image.decode(); return image; }
     catch { pack.failures.push(key); image.hidden = true; return null; }
   }
-  async function actors(key,url,names,columns,rows) {
-    const image=await decode(key,url);
-    if(!image) return;
+  async function actors(key, url, layout) {
+    const image = await decode(key, url);
+    if (!image) return;
     try {
-      // Authored sheet cuts retain the climbing hand and wide throwing follow-through.
-      const cuts=key==='playerFrames' ? [0,.33,.655,1] : [0,1];
-      const cols=key==='playerFrames' ? [0,1/3,2/3,1] : [0,1/3,.61,1];
-      pack[key]=createActorFrames(image,names,columns,rows,64,key==='playerFrames' ? 'waist' : 'feet',cuts,cols);
-      pack.actorSheets.push(image);
+      pack[key] = createActorFrames(image, layout);
+    } catch (error) {
+      pack.failures.push(`${key}: ${error.message}`);
     }
-    catch(error) { pack.failures.push(`${key}: ${error.message}`); }
   }
   pack.ready = Promise.all([
     decode('hero', heroUrl, document.getElementById('posterHero')),
     decode('title', titleUrl, document.getElementById('posterLogo')),
     decode('landscape', landscapeUrl).then(image => { pack.landscape = image; }),
-    actors('playerFrames',playerUrl,['idle','walkA','walkB','carry','carryA','carryB','work','block','climb'],3,3),
-    actors('chimpFrames',chimpUrl,['idle','windup','recover'],3,1)
+    actors('playerFrames', playerUrl, actorLayout.player),
+    actors('chimpFrames', chimpUrl, actorLayout.chimp)
   ]).then(() => {
     document.documentElement.dataset.artState = pack.failures.length ? 'degraded' : 'ready';
     return pack;

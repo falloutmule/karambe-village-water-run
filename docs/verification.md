@@ -1,7 +1,7 @@
 # Engineering verification
 
-Current candidate: `karambe-actors1`; see [art.md](art.md) for its art-specific
-verification and constraints. The remaining sections retain the historical
+The current build is `karambe-actors2`. Its sprite measurements and visual
+checks are in [art.md](art.md). The remaining sections retain the historical
 core-repair evidence. Canonical input is `src/` plus its
 build manifest; root `index.html` is generated and checked byte-for-byte. This document
 records local engineering evidence, not a physical Android acceptance verdict.

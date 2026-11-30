@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildId": "karambe-actors1",
+  "buildId": "karambe-actors2",
   "artifact": "index.html",
   "shell": "src/game.html",
   "styles": "src/game.css",
