@@ -48,6 +48,7 @@ window.CR.runFullSelfCheck = () => {
 const pauseWhenHidden = () => {
   controls.releaseAll('hidden');
   if (game.state === 'playing') { game.pause(); ui.showOverlay('pause'); }
+  game.sound.interrupt();
 };
 window.addEventListener('blur', pauseWhenHidden);
 window.addEventListener('pagehide', pauseWhenHidden);

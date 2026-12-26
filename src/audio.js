@@ -45,7 +45,10 @@
         this.effectsVolume = readVolume(EFFECTS_VOLUME_KEY, previous);
       } catch {}
       this.voices = new Set();
-      this.playing = false;
+      // The level keeps its score during a manual pause. A background
+      // interruption stays silent until the next deliberate interaction.
+      this.inLevel = false;
+      this.interrupted = false;
       this.level = 1;
       this.cooldowns = new Map();
       this.diagnostics = { unlocks: 0, scheduled: 0, sfxVoices: 0, controlCues: 0, activeVoices: 0, playing: false, enabled: this.enabled, musicVolume: this.musicVolume, effectsVolume: this.effectsVolume, level: 1, contextState: 'unavailable', lastUnlockError: '', soundtrackStarts: 0, soundtrackPlaying: false, soundtrackTime: 0, soundtrackDuration: 0, soundtrackError: '' };
@@ -60,13 +63,14 @@
         this.soundtrackBlocked = true;
         this.diagnostics.soundtrackError = `Media error ${this.soundtrack.error?.code || 'unknown'}`;
       });
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { this.stopAll(); this.playing = false; this.diagnostics.playing = false; }
+      this.soundtrack.addEventListener('timeupdate', () => {
+        this.diagnostics.soundtrackTime = this.soundtrack.currentTime;
       });
     }
     // Call only from direct gesture handlers. Synthesis never opens audio.
     unlock() {
       if (!this.enabled || document.hidden || (!this.effectsVolume && (!this.musicEnabled || !this.musicVolume))) return;
+      this.interrupted = false;
       try {
         if (!this.ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -135,15 +139,23 @@
       this.musicEnabled = Boolean(value);
       try { localStorage.setItem('karambe-music-enabled', this.musicEnabled ? '1' : '0'); } catch {}
       if (!this.musicEnabled) this.pauseMusic();
-      else if (this.playing) this.unlock();
+      else if (this.inLevel) this.unlock();
     }
     trackTitle(level) { return titles[level - 1]; }
     setMusicVolume(value) {
       if (!Number.isFinite(value)) return;
       this.musicVolume = saveVolume(MUSIC_VOLUME_KEY, value);
       this.diagnostics.musicVolume = this.musicVolume;
-      if (this.musicBus) this.musicBus.gain.value = this.musicVolume;
+      if (this.musicBus) {
+        const gain = this.musicBus.gain;
+        const now = this.ctx.currentTime;
+        gain.cancelScheduledValues(now);
+        // Smooth slider steps while the listener can hear them.
+        if (this.musicVolume && !this.soundtrack.paused) gain.setTargetAtTime(this.musicVolume, now, .008);
+        else gain.setValueAtTime(this.musicVolume, now);
+      }
       if (!this.musicVolume) this.pauseMusic();
+      else if (this.inLevel && this.musicEnabled && this.soundtrack.paused) this.unlock();
     }
     setEffectsVolume(value) {
       if (!Number.isFinite(value)) return;
@@ -155,13 +167,26 @@
       this.soundtrackPending = null;
       this.soundtrack.pause();
       this.diagnostics.soundtrackPlaying = false;
-      if (this.musicDuck) {
-        this.musicDuck.gain.cancelScheduledValues(this.ctx.currentTime);
-        this.musicDuck.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
-      }
+      this.resetDucking();
+    }
+    resetDucking() {
+      if (!this.musicDuck) return;
+      this.musicDuck.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.musicDuck.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
+    }
+    interrupt() {
+      this.interrupted = true;
+      this.stopAll();
+    }
+    endLevel() {
+      this.inLevel = false;
+      this.stopAll();
     }
     stopAll() {
       this.pauseMusic();
+      this.stopEffects();
+    }
+    stopEffects() {
       for (const voice of [...this.voices]) {
         try { voice.source.stop(); } catch {}
         voice.source.disconnect(); voice.amp.disconnect();
@@ -232,12 +257,12 @@
         if (this.loadedLevel) this.soundtrack.currentTime = 0;
         this.diagnostics.soundtrackTime = 0;
       }
-      this.playing = true;
-      this.diagnostics.playing = this.enabled && !document.hidden;
+      this.inLevel = true;
       this.unlock();
     }
     wantsMusic() {
-      return this.playing && this.enabled && this.musicEnabled && this.musicVolume > 0 && !document.hidden && !!this.ctx;
+      return this.inLevel && !this.interrupted && this.enabled && this.musicEnabled &&
+        this.musicVolume > 0 && !document.hidden && !!this.ctx;
     }
     playSoundtrack() {
       if (!this.wantsMusic() || this.soundtrackBlocked || this.soundtrackPending || !this.soundtrack.paused) return;
@@ -262,15 +287,11 @@
         if (this.soundtrackPending === pending) this.soundtrackPending = null;
       });
     }
-    tick(dt, { playing = false, level = 1 } = {}) {
-      const active = Boolean(playing && this.enabled && !document.hidden);
-      const nextLevel = Math.max(1, Math.min(3, level || 1));
-      if (this.playing && !active) this.stopAll();
-      this.level = nextLevel; this.playing = active;
-      this.diagnostics.playing = active; this.diagnostics.level = this.level;
+    tick() {
+      this.diagnostics.playing = this.inLevel && !this.interrupted && this.enabled && !document.hidden;
       this.diagnostics.contextState = this.ctx?.state || 'unavailable';
       this.diagnostics.soundtrackTime = this.soundtrack.currentTime;
-      if (active) this.playSoundtrack();
+      if (this.diagnostics.playing) this.playSoundtrack();
     }
     jump() { this.tone(235, .11, 'square', .032, 420); }
     // Imaginarium plastic-click cue: a short high-to-low sine snap with a quiet noise edge.

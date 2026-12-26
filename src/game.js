@@ -227,7 +227,8 @@ export class Game {
       if (this.state === 'playing') {
         this.cancelControlTouches?.('pause');
         this.state = 'paused';
-        this.sound.tick(0, { playing: false, level: this.level });
+        this.sound.stopEffects();
+        this.sound.resetDucking();
         this.input.left = this.input.right = false;
         this.player.blocking = false;
         this.canPress = null;
@@ -241,6 +242,7 @@ export class Game {
 
     returnToTitle() {
       if (this.state !== 'paused' && this.state !== 'over') return;
+      this.sound.endLevel();
       this.state = 'ready';
       this.showOverlay('start');
     }
@@ -251,7 +253,7 @@ export class Game {
       this.levelFinishTime = this.elapsed;
       this.tripProgress = 0;
       this.state = 'clearing';
-      this.sound.tick(0, { playing: false, level: this.level });
+      this.sound.endLevel();
       this.input.left = this.input.right = false;
       this.player.blocking = false;
       this.canPress = null;

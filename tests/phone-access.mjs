@@ -170,12 +170,20 @@ try {
     await exerciseControls(`${width}x${height}`);
     if (width === 390) {
       await page.locator('#menuBtn').tap();
+      const pausedAt = await page.locator('#soundtrack').evaluate(song => song.currentTime);
       await dragVolume('music', 82);
       await dragVolume('effects', 35);
-      assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused));
+      await page.waitForFunction(t => {
+        const song = document.getElementById('soundtrack');
+        return !song.paused && song.currentTime > t + .1;
+      }, pausedAt, {timeout:5000});
+      assert.equal(await page.locator('#overlay').getAttribute('data-mode'), 'pause');
       await page.locator('#primaryBtn').tap();
-      await page.waitForFunction(() => !document.getElementById('soundtrack').paused);
-      checks.push('pause menu supports two independent touch drags and a clean music resume');
+      await page.waitForFunction(t => {
+        const song = document.getElementById('soundtrack');
+        return !song.paused && song.currentTime > t;
+      }, pausedAt);
+      checks.push('music keeps advancing during both pause-menu slider drags and through resume');
     }
   }
 

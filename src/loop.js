@@ -27,7 +27,7 @@ export function startGameLoop(game) {
     } else {
       game.accum = 0;
     }
-    game.sound.tick(dt, { playing: game.state === 'playing', level: game.level });
+    game.sound.tick();
     game.render();
     if (game.state === 'playing') game.requestFrame();
   };

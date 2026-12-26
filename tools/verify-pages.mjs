@@ -121,7 +121,16 @@ try {
   assert.ok(selfcheck.pass, 'post-input live self-check passes');
   await page.screenshot({ path: `${proofDir}/game.png` });
   await page.locator('#menuBtn').click();
-  assert.equal(await page.locator('#soundtrack').evaluate(song => song.paused), true, 'live pause stops the soundtrack');
+  async function hearPauseMusic() {
+    const start = await page.locator('#soundtrack').evaluate(song => song.currentTime);
+    await page.waitForFunction(t => {
+      const song = document.getElementById('soundtrack');
+      return !song.paused && song.currentTime > t + .15;
+    }, start, {timeout:6000});
+    assert.equal(await page.locator('#overlay').getAttribute('data-mode'), 'pause');
+    assert.ok(await page.locator('#overlay').isVisible());
+  }
+  await hearPauseMusic();
   assert.equal((await page.locator('#primaryBtn').textContent())?.trim(), 'RESUME');
   const musicVolume = page.getByRole('slider', { name: 'Music volume' });
   const effectsVolume = page.getByRole('slider', { name: 'Sound effects volume' });
@@ -129,7 +138,7 @@ try {
   assert.equal(await effectsVolume.inputValue(), '100', 'music leaves effects alone');
   await effectsVolume.fill('82');
   assert.equal(await musicVolume.inputValue(), '37', 'effects leave music alone');
-  assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused), 'setting the mix keeps the paused song stopped');
+  await hearPauseMusic();
   await page.screenshot({ path: `${proofDir}/mix.png` });
   await page.goto(new URL('?dev=1', url).href, { waitUntil: 'networkidle' });
   assert.ok(await page.evaluate(() => CR.dev && !CR.game && !CR.controls), 'public Dev Menu does not expose mutable debug state');
@@ -144,12 +153,13 @@ try {
     soundtrack.push(await checkTrack(track));
     await page.screenshot({path:`${proofDir}/level-${track.level}.png`});
     await page.locator('#menuBtn').tap();
-    assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused));
+    await hearPauseMusic();
     assert.equal(await page.locator('#musicVolumeValue').textContent(), '37%');
     assert.equal(await page.locator('#effectsVolumeValue').textContent(), '82%');
     assert.ok((await page.locator('#musicTitle').textContent()).includes(track.title));
   }
   await page.locator('#musicBtn').tap();
+  assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused), 'music switch silences the pause menu');
   await page.locator('#primaryBtn').tap();
   await page.waitForTimeout(300);
   assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused), 'music-off mode works live');
@@ -170,6 +180,7 @@ try {
     trustedTouchDefaultsCanceled: true,
     publicDevMenuIsolated: true,
     clickyDefaultVerified: true,
+    pauseMusicVerified: true,
     volumePercent: { music: 37, effects: 82 },
     musicSwitchVerified: true,
     releaseTrack,

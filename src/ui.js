@@ -287,6 +287,10 @@ export function createGameUI(game) {
     renderVolume(musicVolume, $('musicVolumeValue'), game.sound.musicVolume);
     renderTrackTitle();
   });
+  // Touch release can supply the first usable audio gesture after a silent start.
+  musicVolume.addEventListener('change', () => {
+    if (game.state === 'paused' && game.sound.musicEnabled && game.sound.musicVolume) game.sound.unlock();
+  });
   effectsVolume.addEventListener('input', () => {
     game.sound.setEffectsVolume(effectsVolume.valueAsNumber / 100);
     renderVolume(effectsVolume, $('effectsVolumeValue'), game.sound.effectsVolume);

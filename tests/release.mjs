@@ -191,10 +191,12 @@ try {
     return sound.musicBus.gain.value === 1 && sound.sfxBus.gain.value === 1 && sound.master.gain.value === 6 &&
       sound.limiter.threshold.value === -1 && sound.limiter.ratio.value === 20 && Boolean(sound.peakGuard.curve);
   }), '100% volume uses the louder limited output path');
-  const volumePath = await dev.evaluate(() => {
+  const volumePath = await dev.evaluate(async () => {
     const sound = CR.game.sound;
     sound.setMusicVolume(.4);
     sound.setEffectsVolume(.8);
+    // The live fader runs a short smoothing ramp on the audio clock.
+    await new Promise(resolve => setTimeout(resolve, 150));
     sound.setEnabled(false);
     const muted = sound.master.gain.value;
     sound.setEnabled(true);

@@ -34,15 +34,21 @@ The previous recording by falloutmule remains intact in
 
 - Each new level or run starts the corresponding track from the beginning.
   A retry leaves the track and stopwatch running.
-- Menus, level completion, blur, page hiding and navigation stop playback.
-  Resume continues at the saved position on that route.
+- Opening Pause keeps the level song playing while the game clock, movement
+  and continuous rendering stop. A short gain ramp smooths changes during
+  a drag. Resume continues the same player without a seek or reload.
+- Level completion and returning to the title stop the song. Blur, page
+  hiding and leaving the page interrupt it even with Pause open. A resize
+  cannot restart background audio. Resume or an explicit music adjustment
+  after returning can restore the interrupted song.
 - **Music** and **Effects** each range from 0% to 100% in one-point steps.
   They default to 100%. On an older installation, each slider inherits the
   saved shared volume until changed. Independent settings persist in
   `karambe-music-volume` and `karambe-effects-volume` when storage is available.
 - **Sound** mutes both channels. The **Music** switch pauses just the score.
   Neither switch changes the slider values. Music at zero pauses playback
-  in place. Setting Effects to zero stops cue generation, including clicks.
+  in place. Raising it in Pause restores playback immediately if the switches
+  are on. Setting Effects to zero stops cue generation, including clicks.
   Releasing the Effects slider above zero samples a click if sound is on.
 - Neither page load nor a muted start creates an AudioContext. One audio
   element streams the active data URL through one Web Audio media source.
@@ -62,7 +68,9 @@ to recordings, actual loop wraps, seek and resume behavior, effects-only play,
 muted starts, gesture gating, and rapid source changes. It downloads the
 standalone HTML and plays each track in Chrome with networking disabled.
 
-The test samples the live graph with music alone, effects alone, both
+The pause test compares the live audio signal before and after the music
+gain at 100% and 40%, checks the frozen stopwatch and counts media pauses
+and reloads. The test samples the live graph with music alone, effects alone, both
 channels muted and both active. It also renders every stereo frame
 through the same gain, compressor and peak guard in a test-only offline
 context. At maximum volume, the three renders measured approximately 0.313,
@@ -74,3 +82,4 @@ The Pages gate checks the served artifact byte-for-byte and identifies each
 playing media source by digest. It verifies the first track in the fresh
 public game, changes the mix in the pause menu and checks that those values
 survive opening and playing all three levels from the public Dev Menu.
+For each level it checks that the playback position advances inside Pause.

@@ -24,9 +24,10 @@ to **The Last Ascent**. A missed jump leaves the music running.
 
 Use the **Music** and **Effects** sliders on the start or pause menu to set
 each volume from 0% to 100%. Effects includes button clicks, water sounds and
-hazards. The **Sound** switch mutes everything. The **Music** switch pauses
-just the score. Both switches keep the slider settings. Resume picks up
-the music where it stopped.
+hazards. Open the pause menu to hear the current track while adjusting the
+balance. The runner and stopwatch stay still. Resume continues the same song.
+The **Sound** switch mutes everything. The **Music** switch pauses just the
+score. Both switches keep the slider settings. Leaving the game silences it.
 
 To try the tracks on a phone, open the [Dev Menu](https://falloutmule.github.io/karambe-village-water-run/?dev=1)
 and tap a level with **Sound** and **Music** on. Tap the menu at bottom left

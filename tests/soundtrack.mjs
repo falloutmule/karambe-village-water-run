@@ -43,7 +43,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 async function session() {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, acceptDownloads: true });
   await context.addInitScript(() => {
-    const counts = window.__audioCounts = { contexts: 0, sources: 0, loads: 0, vibrations: 0 };
+    const counts = window.__audioCounts = { contexts: 0, sources: 0, loads: 0, pauses: 0, vibrations: 0 };
     const Native = window.AudioContext;
     const createSource = Native.prototype.createMediaElementSource;
     Native.prototype.createMediaElementSource = function (...args) {
@@ -56,6 +56,9 @@ async function session() {
     } });
     document.addEventListener('loadstart', event => {
       if (event.target.id === 'soundtrack') counts.loads++;
+    }, true);
+    document.addEventListener('pause', event => {
+      if (event.target.id === 'soundtrack') counts.pauses++;
     }, true);
     Object.defineProperty(navigator, 'vibrate', { configurable: true, value: () => { counts.vibrations++; return true; } });
   });
@@ -137,6 +140,30 @@ async function sampleOutput(effects = false) {
   }
   sound.peakGuard.disconnect(analyser);
   return { rms: Math.sqrt(sum / (count * data.length)), peak, voicesScheduled: sound.diagnostics.sfxVoices - before };
+}
+
+// Measure the same live audio immediately before and after the user gain.
+// Menu clicks use the separate effects path and cannot satisfy this check.
+async function measurePausedMusic() {
+  const s = CR.game.sound;
+  const meters = [s.musicDuck, s.musicBus].map(node => {
+    const analyser = s.ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    node.connect(analyser);
+    return { node, analyser, samples:new Float32Array(analyser.fftSize) };
+  });
+  const power = [0,0];
+  try {
+    await new Promise(resolve=>setTimeout(resolve,130));
+    for (let i=0; i<12; i++) {
+      await new Promise(resolve=>setTimeout(resolve,15));
+      meters.forEach(({analyser,samples}, index) => {
+        analyser.getFloatTimeDomainData(samples);
+        for (const sample of samples) power[index] += sample*sample;
+      });
+    }
+  } finally { for (const {node,analyser} of meters) node.disconnect(analyser); }
+  return { ratio:Math.sqrt(power[1]/power[0]), signal:power[1], time:CR.game.elapsed, state:CR.game.state };
 }
 
 // Decode and render each complete recording separately. No runtime paths
@@ -233,9 +260,16 @@ try {
     if (track.level === 1) {
       await menu.tap();
       const paused = await songState(page);
-      await page.waitForTimeout(200);
-      check(paused.paused && Math.abs((await songState(page)).time - paused.time) < .02, 'menu pause freezes the song position');
+      const frozenTime = await page.evaluate(() => CR.game.elapsed);
+      await waitPlaying(page, paused.time + .2);
+      check(!paused.paused && await page.evaluate(t => CR.game.state === 'paused' && CR.game.elapsed === t, frozenTime),
+        'pause menu leaves the song running and freezes the stopwatch');
+      const fullMix = await page.evaluate(measurePausedMusic);
       await musicVolume.fill('40');
+      const quietMix = await page.evaluate(measurePausedMusic);
+      check(fullMix.signal > 0 && quietMix.signal > 0 && Math.abs(fullMix.ratio-1)<.03 && Math.abs(quietMix.ratio-.4)<.03 &&
+        quietMix.time === frozenTime && quietMix.state === 'paused', 'the audible track follows the slider from full to 40% without resuming play');
+      proof.pauseMix = { fullMix, quietMix };
       check(await page.evaluate(() => {
         const s=CR.game.sound;
         return Math.abs(s.musicBus.gain.value-.4)<.001 && s.sfxBus.gain.value===1 && s.master.gain.value===6;
@@ -245,11 +279,14 @@ try {
       await page.waitForFunction(cues => CR.game.sound.diagnostics.controlCues > cues, oldCues);
       check(await page.evaluate(() => {
         const s=CR.game.sound;
-        return Math.abs(s.musicBus.gain.value-.4)<.001 && Math.abs(s.sfxBus.gain.value-.67)<.001 && s.soundtrack.paused;
-      }), 'effects slider previews a click at its own gain without starting the song');
+        return Math.abs(s.musicBus.gain.value-.4)<.001 && Math.abs(s.sfxBus.gain.value-.67)<.001 && !s.soundtrack.paused;
+      }), 'effects slider previews a click without interrupting the music');
+      const adjusted = await songState(page);
       await primary.tap();
-      await waitPlaying(page, paused.time);
-      check((await songState(page)).time < paused.time + 3, 'RESUME continues at the paused position');
+      await waitPlaying(page, adjusted.time);
+      const continued = await songState(page);
+      check(continued.time < adjusted.time + 3 && continued.counts.loads === retry.counts.loads &&
+        continued.counts.pauses === retry.counts.pauses, 'opening, mixing and resuming never stop or reload the track');
       await page.evaluate(() => CR.game.sound.hit());
       await page.waitForTimeout(330);
       check(await page.evaluate(() => {
@@ -267,6 +304,7 @@ try {
         'zero effects keeps music audible without clicks, impacts or ducking');
       await menu.tap();
       await musicVolume.fill('0');
+      check((await songState(page)).paused, 'dragging to zero silences the track before leaving Pause');
       await primary.tap();
       await page.waitForTimeout(180);
       const silent = await page.evaluate(sampleOutput, true);
@@ -281,7 +319,8 @@ try {
         await page.evaluate(() => CR.game.sound.musicBus.gain.value===0), 'zero music allows effects with no song leakage');
       await menu.tap();
       await musicVolume.fill('40');
-      check((await songState(page)).paused, 'adjusting music while paused leaves the transport stopped');
+      await waitPlaying(page, heldTime);
+      check(await page.evaluate(() => CR.game.state==='paused'), 'raising volume from zero restores playback inside Pause');
       await primary.tap();
       await waitPlaying(page, heldTime);
       check((await songState(page)).time < heldTime + 3 && (await songState(page)).counts.loads === 1,
@@ -299,7 +338,8 @@ try {
         cues.voicesScheduled > 0 && cues.peak > .01 && cues.peak < 1, 'music off keeps audible effects and holds the song position');
       await menu.tap();
       await music.tap();
-      check((await songState(page)).paused, 'enabling music in a paused menu never starts playback');
+      await waitPlaying(page, effectsOnly.time);
+      check(await page.evaluate(() => CR.game.state==='paused'), 'the Music switch restores the song in Pause');
       await primary.tap();
       await waitPlaying(page, effectsOnly.time);
       check((await songState(page)).time < effectsOnly.time + 3, 'music switch resumes the existing route position');
@@ -314,6 +354,8 @@ try {
       'SOUND OFF pauses music and silences all effects');
       await menu.tap();
       await sound.tap();
+      await waitPlaying(page, muted.time);
+      check(await page.evaluate(() => CR.game.state==='paused'), 'master unmute restores the song in Pause');
       await musicVolume.fill('100');
       await effectsVolume.fill('100');
       await primary.tap();
@@ -348,7 +390,15 @@ try {
     CR.game.sound.loadedLevel === 3 && CR.game.state === 'playing' && window.__audioCounts.vibrations === 0),
   'rapid pause/resume and level switches recover without stale media errors or vibration');
   await menu.tap();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  const interrupted = await songState(page);
+  await page.setViewportSize({width:360,height:740});
+  await page.waitForTimeout(250);
+  check(interrupted.paused && (await songState(page)).paused && await page.evaluate(() => CR.game.state === 'paused'),
+    'blur interrupts even an already paused session and resize cannot restart it');
   await musicVolume.fill('40');
+  await waitPlaying(page, interrupted.time);
+  check(await page.evaluate(() => CR.game.state === 'paused'), 'a deliberate slider adjustment after returning restores the song');
   await effectsVolume.fill('75');
   await music.tap();
   await page.reload();
@@ -360,6 +410,9 @@ try {
     window.__audioCounts.loads === 0 && CR.game.level === 2), 'effects-only start never loads a song');
   await menu.tap();
   await music.tap();
+  await waitPlaying(page);
+  check(await page.evaluate(() => CR.game.state==='paused' && CR.game.sound.loadedLevel===2),
+    'an effects-only start can enable its own song in the paused menu');
   await primary.tap();
   const lateEnable = await checkPlaying(page, tracks[1], 'Late music enable');
   check(lateEnable.counts.loads === 1, 'enabling music loads only the selected route');
@@ -392,7 +445,14 @@ try {
     await file.locator('.level-pick').nth(track.level - 1).tap();
     proof.offline.push(await checkPlaying(file, track, 'Offline level choice'));
     await file.locator('#menuBtn').tap();
+    const position = (await songState(file)).time;
+    await waitPlaying(file, position + .2);
+    check(await file.evaluate(() => CR.game.state === 'paused'), track.title + ' plays inside the offline pause menu');
   }
+  await file.locator('#homeBtn').tap();
+  await file.locator('#musicVolumeSlider').fill('63');
+  check((await songState(file)).paused && await file.evaluate(() => CR.game.state === 'ready'),
+    'Main Menu stops the track and title adjustments cannot restart it');
   check(await file.evaluate(() => CR.runFullSelfCheck().pass), 'offline soundtrack game passes its runtime self-check');
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
