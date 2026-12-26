@@ -27,8 +27,8 @@ Each completed contact releases ownership immediately. Two taps in the same
 render frame keep separate queued transactions. The accessible CAN proxy
 starts timed work at a spring or tank and cancels safely on a second activation,
 interruption or change of context. A physical CAN contact takes priority.
-Native menu buttons keep their Space activation and the slider keeps its
-arrow keys. Both control styles use the same SFHS input path.
+Native menu buttons keep their Space activation and both volume sliders
+retain arrow-key control. Both button styles use the same SFHS input path.
 
 The default clicky style allows a held finger to drift up to 18 CSS pixels
 outside its original button. The larger tolerance applies only after a press.

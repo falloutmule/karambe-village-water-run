@@ -20,9 +20,13 @@ copy that works without a connection.
 ## Music
 
 Each route has a different score, from **Spring Path** through **Stone Steps**
-to **The Last Ascent**. A missed jump leaves the music running. Open the menu
-to adjust volume, turn off music while keeping effects, or mute everything.
-Resuming continues the music where it stopped.
+to **The Last Ascent**. A missed jump leaves the music running.
+
+Use the **Music** and **Effects** sliders on the start or pause menu to set
+each volume from 0% to 100%. Effects includes button clicks, water sounds and
+hazards. The **Sound** switch mutes everything. The **Music** switch pauses
+just the score. Both switches keep the slider settings. Resume picks up
+the music where it stopped.
 
 To try the tracks on a phone, open the [Dev Menu](https://falloutmule.github.io/karambe-village-water-run/?dev=1)
 and tap a level with **Sound** and **Music** on. Tap the menu at bottom left

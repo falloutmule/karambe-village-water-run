@@ -123,18 +123,30 @@ try {
   await page.locator('#menuBtn').click();
   assert.equal(await page.locator('#soundtrack').evaluate(song => song.paused), true, 'live pause stops the soundtrack');
   assert.equal((await page.locator('#primaryBtn').textContent())?.trim(), 'RESUME');
+  const musicVolume = page.getByRole('slider', { name: 'Music volume' });
+  const effectsVolume = page.getByRole('slider', { name: 'Sound effects volume' });
+  await musicVolume.fill('37');
+  assert.equal(await effectsVolume.inputValue(), '100', 'music leaves effects alone');
+  await effectsVolume.fill('82');
+  assert.equal(await musicVolume.inputValue(), '37', 'effects leave music alone');
+  assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused), 'setting the mix keeps the paused song stopped');
+  await page.screenshot({ path: `${proofDir}/mix.png` });
   await page.goto(new URL('?dev=1', url).href, { waitUntil: 'networkidle' });
   assert.ok(await page.evaluate(() => CR.dev && !CR.game && !CR.controls), 'public Dev Menu does not expose mutable debug state');
   assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky', 'Dev Menu defaults to clicky controls');
   assert.equal(await page.locator('.level-pick').count(), 3);
   assert.equal(await page.locator('#levelSelectBox').isVisible(), true);
   assert.equal((await page.locator('.level-select-title').textContent())?.trim(), 'DEV MENU — LEVEL ACCESS');
+  assert.equal(await musicVolume.inputValue(), '37', 'music level persists across release and Dev Menu');
+  assert.equal(await effectsVolume.inputValue(), '82', 'effects level persists across release and Dev Menu');
   for (const track of tracks) {
     await page.locator('.level-pick').nth(track.level-1).tap();
     soundtrack.push(await checkTrack(track));
     await page.screenshot({path:`${proofDir}/level-${track.level}.png`});
     await page.locator('#menuBtn').tap();
     assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused));
+    assert.equal(await page.locator('#musicVolumeValue').textContent(), '37%');
+    assert.equal(await page.locator('#effectsVolumeValue').textContent(), '82%');
     assert.ok((await page.locator('#musicTitle').textContent()).includes(track.title));
   }
   await page.locator('#musicBtn').tap();
@@ -158,6 +170,7 @@ try {
     trustedTouchDefaultsCanceled: true,
     publicDevMenuIsolated: true,
     clickyDefaultVerified: true,
+    volumePercent: { music: 37, effects: 82 },
     musicSwitchVerified: true,
     releaseTrack,
     soundtrack,

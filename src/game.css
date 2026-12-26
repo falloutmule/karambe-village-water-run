@@ -135,11 +135,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   background:radial-gradient(circle 5px at 18px 50%, #ffda72 94%, transparent 100%), #24495a;
 }
 .sound-adjust {
-  display:grid; grid-template-columns:auto minmax(0,1fr) 43px; align-items:center; gap:10px;
+  display:grid; grid-template-columns:64px minmax(0,1fr) 43px; align-items:center; gap:8px;
   min-height:44px; padding:0; color:#213d4e; font:800 12px system-ui,sans-serif; letter-spacing:.055em;
 }
-#volumeSlider { width:100%; height:44px; margin:0; accent-color:#203d50; cursor:pointer; touch-action:pan-x; }
-#volumeValue { text-align:right; font-variant-numeric:tabular-nums; }
+.sound-adjust label { text-align:left; text-transform:uppercase; }
+.sound-adjust input { width:100%; min-width:0; height:44px; margin:0; accent-color:#203d50; cursor:pointer; touch-action:pan-y; }
+.sound-adjust input:focus-visible { outline-offset:-2px; }
+#effectsVolumeSlider { accent-color:#9a4427; }
+.sound-adjust output { text-align:right; font-variant-numeric:tabular-nums; }
 .track, .offline-status { color:#675035; font:600 13px/1.45 system-ui,sans-serif; }
 .track { font:italic 600 15px Georgia,serif; }
 .access:not(:has(.hidden)) { border-top:1px solid #bfab83; }
@@ -197,11 +200,19 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
 }
 @media (max-height:670px) {
   .panel { padding-block:8px 5px; --edge:14px; }
-  #overlay[data-mode="start"] #posterHero { max-height:30dvh; }
+  #overlay[data-mode="start"] #posterHero { max-height:clamp(92px,calc(100dvh - 438px),30dvh); }
   #overlaySubtitle span { margin-top:2px; }
   #overlay[data-mode="start"] #overlaySubtitle strong { font-size:14px; }
   .rules { font-size:13px; }
   .rule { padding:5px 0; }
   .stats { gap:3px 10px; font-size:12px; }
+}
+@media (max-height:610px) {
+  #overlay[data-mode="start"] .panel { padding-block:5px 4px; }
+  #overlay[data-mode="start"] #posterLogo { height:38px; }
+  #overlay[data-mode="start"] h1 { margin:1px 0 4px; }
+  #overlay[data-mode="start"] #posterHero { max-height:clamp(100px,calc(100dvh - 416px),30dvh); object-position:50% 40%; }
+  #overlay[data-mode="start"] #overlaySubtitle { margin:5px 0 6px; }
+  #overlay[data-mode="start"] .options { margin-bottom:0; }
 }
 @media (prefers-reduced-motion:reduce) { .control, .control::after, .control .sfhs-mobile-control-label, .action, .level-pick { transition:none!important; } }

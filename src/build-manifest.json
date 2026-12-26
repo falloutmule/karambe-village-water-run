@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildId": "karambe-clicky-default1",
+  "buildId": "karambe-mixer2",
   "artifact": "index.html",
   "shell": "src/game.html",
   "styles": "src/game.css",

@@ -207,8 +207,12 @@ try {
   await page.locator('#secondaryBtn').click();
   await page.screenshot({path:`${root}/help.png`});
   check(await page.locator('#secondaryBtn').getAttribute('aria-expanded')==='true','illustrated help keeps its accessible disclosure state');
-  await page.locator('#volumeSlider').scrollIntoViewIfNeeded();
-  check(await page.locator('#volumeSlider').isVisible() && (await page.locator('#volumeSlider').boundingBox()).height>=44,'settings remain reachable with a 44-pixel slider touch target');
+  for (const channel of ['music','effects']) {
+    const slider=page.locator('#'+channel+'VolumeSlider');
+    await slider.scrollIntoViewIfNeeded();
+    const box=await slider.boundingBox();
+    check(box && box.height>=44 && box.width>=120 && box.y>=0 && box.y+box.height<=568,channel+' slider remains reachable with a 44-pixel touch target');
+  }
   const playingPage=await session(390,844,2.5);
   await playingPage.page.addInitScript(() => {
     const read = CanvasRenderingContext2D.prototype.getImageData;

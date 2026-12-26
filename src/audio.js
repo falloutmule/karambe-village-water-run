@@ -6,6 +6,17 @@
   const titles = ['Spring Path', 'Stone Steps', 'The Last Ascent'];
   const MUSIC_GAIN = .72;
   const MAX_MASTER_GAIN = 6;
+  const MUSIC_VOLUME_KEY = 'karambe-music-volume';
+  const EFFECTS_VOLUME_KEY = 'karambe-effects-volume';
+  function readVolume(key, fallback) {
+    const value = Number.parseFloat(localStorage.getItem(key));
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+  }
+  function saveVolume(key, value) {
+    const level = Math.max(0, Math.min(1, value));
+    try { localStorage.setItem(key, level.toFixed(2)); } catch {}
+    return level;
+  }
   export class SoundBank {
     constructor() {
       this.ctx = null;
@@ -13,6 +24,7 @@
       this.limiter = null;
       this.peakGuard = null;
       this.musicBus = null;
+      this.musicDuck = null;
       this.sfxBus = null;
       this.noiseBuffer = null;
       this.soundtrack = document.getElementById('soundtrack');
@@ -22,18 +34,21 @@
       this.soundtrackBlocked = false;
       this.enabled = true;
       this.musicEnabled = true;
-      this.volume = 1;
+      this.musicVolume = 1;
+      this.effectsVolume = 1;
       try {
         this.enabled = localStorage.getItem('karambe-audio-enabled') !== '0';
         this.musicEnabled = localStorage.getItem('karambe-music-enabled') !== '0';
-        const storedVolume = Number.parseFloat(localStorage.getItem('karambe-audio-volume'));
-        if (Number.isFinite(storedVolume)) this.volume = Math.min(1, Math.max(.1, storedVolume));
+        // Older saves had a single volume. Each channel inherits it until adjusted.
+        const previous = readVolume('karambe-audio-volume', 1);
+        this.musicVolume = readVolume(MUSIC_VOLUME_KEY, previous);
+        this.effectsVolume = readVolume(EFFECTS_VOLUME_KEY, previous);
       } catch {}
       this.voices = new Set();
       this.playing = false;
       this.level = 1;
       this.cooldowns = new Map();
-      this.diagnostics = { unlocks: 0, scheduled: 0, sfxVoices: 0, controlCues: 0, activeVoices: 0, playing: false, enabled: this.enabled, volume: this.volume, level: 1, contextState: 'unavailable', lastUnlockError: '', soundtrackStarts: 0, soundtrackPlaying: false, soundtrackTime: 0, soundtrackDuration: 0, soundtrackError: '' };
+      this.diagnostics = { unlocks: 0, scheduled: 0, sfxVoices: 0, controlCues: 0, activeVoices: 0, playing: false, enabled: this.enabled, musicVolume: this.musicVolume, effectsVolume: this.effectsVolume, level: 1, contextState: 'unavailable', lastUnlockError: '', soundtrackStarts: 0, soundtrackPlaying: false, soundtrackTime: 0, soundtrackDuration: 0, soundtrackError: '' };
       this.soundtrack.addEventListener('playing', () => {
         if (!this.wantsMusic()) { this.pauseMusic(); return; }
         this.diagnostics.soundtrackStarts++;
@@ -51,7 +66,7 @@
     }
     // Call only from direct gesture handlers. Synthesis never opens audio.
     unlock() {
-      if (!this.enabled || document.hidden) return;
+      if (!this.enabled || document.hidden || (!this.effectsVolume && (!this.musicEnabled || !this.musicVolume))) return;
       try {
         if (!this.ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -61,8 +76,9 @@
           this.limiter = this.ctx.createDynamicsCompressor();
           this.peakGuard = this.ctx.createWaveShaper();
           this.musicBus = this.ctx.createGain();
+          this.musicDuck = this.ctx.createGain();
           this.sfxBus = this.ctx.createGain();
-          this.master.gain.value = this.enabled ? MAX_MASTER_GAIN * this.volume : 0;
+          this.master.gain.value = MAX_MASTER_GAIN;
           this.limiter.threshold.value = -1;
           this.limiter.knee.value = 0;
           this.limiter.ratio.value = 20;
@@ -77,14 +93,16 @@
             peakCurve[i] = Math.sign(value) * (magnitude <= .9 ? magnitude : .9 + .1 * (knee - knee * knee / 2));
           }
           this.peakGuard.curve = peakCurve;
-          this.musicBus.gain.value = MUSIC_GAIN;
-          this.sfxBus.gain.value = 1;
+          // Impact envelopes must never restore or overwrite a user's fader.
+          this.musicDuck.gain.value = MUSIC_GAIN;
+          this.musicBus.gain.value = this.musicVolume;
+          this.sfxBus.gain.value = this.effectsVolume;
           this.musicBus.connect(this.master);
           this.sfxBus.connect(this.master);
           this.master.connect(this.limiter);
           this.limiter.connect(this.peakGuard).connect(this.ctx.destination);
           this.soundtrackSource = this.ctx.createMediaElementSource(this.soundtrack);
-          this.soundtrackSource.connect(this.musicBus);
+          this.soundtrackSource.connect(this.musicDuck).connect(this.musicBus);
           const size = this.ctx.sampleRate;
           this.noiseBuffer = this.ctx.createBuffer(1, size, this.ctx.sampleRate);
           const data = this.noiseBuffer.getChannelData(0);
@@ -107,7 +125,7 @@
       try { localStorage.setItem('karambe-audio-enabled', this.enabled ? '1' : '0'); } catch {}
       if (this.master) {
         this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-        const gain = this.enabled ? MAX_MASTER_GAIN * this.volume : 0;
+        const gain = this.enabled ? MAX_MASTER_GAIN : 0;
         this.master.gain.value = gain;
         this.master.gain.setValueAtTime(gain, this.ctx.currentTime);
       }
@@ -120,24 +138,26 @@
       else if (this.playing) this.unlock();
     }
     trackTitle(level) { return titles[level - 1]; }
-    setVolume(value) {
-      this.volume = Math.min(1, Math.max(.1, Number(value) || 1));
-      this.diagnostics.volume = this.volume;
-      try { localStorage.setItem('karambe-audio-volume', this.volume.toFixed(2)); } catch {}
-      if (this.master && this.ctx) {
-        const gain = this.enabled ? MAX_MASTER_GAIN * this.volume : 0;
-        this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-        this.master.gain.value = gain;
-        this.master.gain.setValueAtTime(gain, this.ctx.currentTime);
-      }
+    setMusicVolume(value) {
+      if (!Number.isFinite(value)) return;
+      this.musicVolume = saveVolume(MUSIC_VOLUME_KEY, value);
+      this.diagnostics.musicVolume = this.musicVolume;
+      if (this.musicBus) this.musicBus.gain.value = this.musicVolume;
+      if (!this.musicVolume) this.pauseMusic();
+    }
+    setEffectsVolume(value) {
+      if (!Number.isFinite(value)) return;
+      this.effectsVolume = saveVolume(EFFECTS_VOLUME_KEY, value);
+      this.diagnostics.effectsVolume = this.effectsVolume;
+      if (this.sfxBus) this.sfxBus.gain.value = this.effectsVolume;
     }
     pauseMusic() {
       this.soundtrackPending = null;
       this.soundtrack.pause();
       this.diagnostics.soundtrackPlaying = false;
-      if (this.musicBus) {
-        this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime);
-        this.musicBus.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
+      if (this.musicDuck) {
+        this.musicDuck.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicDuck.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
       }
     }
     stopAll() {
@@ -149,7 +169,7 @@
       this.voices.clear();
       this.diagnostics.activeVoices = 0;
     }
-    available() { return this.enabled && !document.hidden && this.ctx?.state === 'running' && this.voices.size < 48; }
+    available() { return this.enabled && this.effectsVolume > 0 && !document.hidden && this.ctx?.state === 'running' && this.voices.size < 48; }
     track(source, amp, at, duration, category) {
       const voice = { source, amp };
       this.voices.add(voice);
@@ -190,12 +210,13 @@
       return this.track(source, amp, at, duration, 'sfxVoices');
     }
     duckMusic(amount = .42, duration = .18) {
-      if (!this.musicBus || !this.ctx) return;
+      if (!this.musicDuck || !this.effectsVolume || !this.wantsMusic()) return;
       const now = this.ctx.currentTime;
-      this.musicBus.gain.cancelScheduledValues(now);
-      this.musicBus.gain.setValueAtTime(this.musicBus.gain.value, now);
-      this.musicBus.gain.linearRampToValueAtTime(amount, now + .025);
-      this.musicBus.gain.linearRampToValueAtTime(MUSIC_GAIN, now + duration);
+      const gain = this.musicDuck.gain;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(gain.value, now);
+      gain.linearRampToValueAtTime(amount, now + .025);
+      gain.linearRampToValueAtTime(MUSIC_GAIN, now + duration);
     }
     limited(name, interval, effect) {
       if (!this.available()) return;
@@ -216,7 +237,7 @@
       this.unlock();
     }
     wantsMusic() {
-      return this.playing && this.enabled && this.musicEnabled && !document.hidden && !!this.ctx;
+      return this.playing && this.enabled && this.musicEnabled && this.musicVolume > 0 && !document.hidden && !!this.ctx;
     }
     playSoundtrack() {
       if (!this.wantsMusic() || this.soundtrackBlocked || this.soundtrackPending || !this.soundtrack.paused) return;

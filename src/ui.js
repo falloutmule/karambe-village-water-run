@@ -17,8 +17,8 @@ export function createGameUI(game) {
   const panel = overlay.querySelector('.panel');
   const installHelp = $('installHelp');
   const musicTitle = $('musicTitle');
-  const volumeSlider = $('volumeSlider');
-  const volumeValue = $('volumeValue');
+  const musicVolume = $('musicVolumeSlider');
+  const effectsVolume = $('effectsVolumeSlider');
   const downloadBtn = $('downloadBtn');
   const installBtn = $('installBtn');
   const offlineStatus = $('offlineStatus');
@@ -37,17 +37,25 @@ export function createGameUI(game) {
       subtitle.append(hint);
     }
   }
+  function renderVolume(slider, output, level) {
+    const percent = Math.round(level * 100);
+    slider.value = String(percent);
+    slider.setAttribute('aria-valuetext', `${percent} percent`);
+    output.value = `${percent}%`;
+  }
+  function renderTrackTitle() {
+    musicTitle.classList.toggle('hidden', !game.sound.enabled || !game.sound.musicEnabled ||
+      !game.sound.musicVolume || overlay.dataset.mode === 'start');
+  }
   function renderSoundSettings() {
-    const percent = Math.round(game.sound.volume * 100);
     soundBtn.textContent = `SOUND: ${game.sound.enabled ? 'ON' : 'OFF'}`;
     soundBtn.setAttribute('aria-pressed', String(game.sound.enabled));
     musicBtn.textContent = `MUSIC: ${game.sound.musicEnabled ? 'ON' : 'OFF'}`;
     musicBtn.setAttribute('aria-pressed', String(game.sound.musicEnabled));
     musicTitle.textContent = `♫   ${game.sound.trackTitle(game.level)}`;
-    musicTitle.classList.toggle('hidden', !game.sound.enabled || !game.sound.musicEnabled || overlay.dataset.mode === 'start');
-    volumeSlider.value = String(percent);
-    volumeSlider.setAttribute('aria-valuetext', `${percent} percent`);
-    volumeValue.textContent = `${percent}%`;
+    renderTrackTitle();
+    renderVolume(musicVolume, $('musicVolumeValue'), game.sound.musicVolume);
+    renderVolume(effectsVolume, $('effectsVolumeValue'), game.sound.effectsVolume);
   }
   primary.addEventListener('click', () => { game.sound.unlock(); game.sound.menu(); primaryAction(); });
   secondary.addEventListener('click', () => { game.sound.unlock(); game.sound.menu(); secondaryAction(); });
@@ -274,12 +282,17 @@ export function createGameUI(game) {
     game.sound.setMusicEnabled(!game.sound.musicEnabled);
     renderSoundSettings();
   });
-  volumeSlider.addEventListener('input', () => {
-    game.sound.setVolume(Number(volumeSlider.value) / 100);
-    renderSoundSettings();
+  musicVolume.addEventListener('input', () => {
+    game.sound.setMusicVolume(musicVolume.valueAsNumber / 100);
+    renderVolume(musicVolume, $('musicVolumeValue'), game.sound.musicVolume);
+    renderTrackTitle();
   });
-  volumeSlider.addEventListener('change', () => {
-    if (!game.sound.enabled) return;
+  effectsVolume.addEventListener('input', () => {
+    game.sound.setEffectsVolume(effectsVolume.valueAsNumber / 100);
+    renderVolume(effectsVolume, $('effectsVolumeValue'), game.sound.effectsVolume);
+  });
+  effectsVolume.addEventListener('change', () => {
+    if (!game.sound.enabled || !game.sound.effectsVolume) return;
     game.sound.unlock();
     game.sound.controlPress();
   });

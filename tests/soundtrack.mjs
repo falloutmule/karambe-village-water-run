@@ -170,7 +170,7 @@ async function measureStereo() {
     const source = context.createBufferSource();
     const music = context.createGain(), master = context.createGain(), limiter = context.createDynamicsCompressor();
     source.buffer = track;
-    music.gain.value = sound.musicBus.gain.value;
+    music.gain.value = sound.musicDuck.gain.value * sound.musicBus.gain.value;
     master.gain.value = gain;
     limiter.threshold.value = threshold;
     for (const key of ['knee', 'ratio', 'attack', 'release']) limiter[key].value = sound.limiter[key].value;
@@ -195,7 +195,8 @@ try {
   const primary = page.locator('#primaryBtn');
   const music = page.locator('#musicBtn');
   const sound = page.locator('#soundBtn');
-  const volume = page.locator('#volumeSlider');
+  const musicVolume = page.locator('#musicVolumeSlider');
+  const effectsVolume = page.locator('#effectsVolumeSlider');
   const dormant = () => page.evaluate(() => window.__audioCounts.contexts === 0 &&
     !document.getElementById('soundtrack').hasAttribute('src'));
   await page.goto(base + '/?dev=1');
@@ -234,11 +235,58 @@ try {
       const paused = await songState(page);
       await page.waitForTimeout(200);
       check(paused.paused && Math.abs((await songState(page)).time - paused.time) < .02, 'menu pause freezes the song position');
-      await volume.fill('40');
-      check(await page.evaluate(() => Math.abs(CR.game.sound.master.gain.value - 2.4) < .001), 'menu volume adjusts the song and effects master');
+      await musicVolume.fill('40');
+      check(await page.evaluate(() => {
+        const s=CR.game.sound;
+        return Math.abs(s.musicBus.gain.value-.4)<.001 && s.sfxBus.gain.value===1 && s.master.gain.value===6;
+      }), 'music slider changes only the soundtrack path');
+      const oldCues = await page.evaluate(() => CR.game.sound.diagnostics.controlCues);
+      await effectsVolume.fill('67');
+      await page.waitForFunction(cues => CR.game.sound.diagnostics.controlCues > cues, oldCues);
+      check(await page.evaluate(() => {
+        const s=CR.game.sound;
+        return Math.abs(s.musicBus.gain.value-.4)<.001 && Math.abs(s.sfxBus.gain.value-.67)<.001 && s.soundtrack.paused;
+      }), 'effects slider previews a click at its own gain without starting the song');
       await primary.tap();
       await waitPlaying(page, paused.time);
       check((await songState(page)).time < paused.time + 3, 'RESUME continues at the paused position');
+      await page.evaluate(() => CR.game.sound.hit());
+      await page.waitForTimeout(330);
+      check(await page.evaluate(() => {
+        const s=CR.game.sound;
+        return Math.abs(s.musicDuck.gain.value-.72)<.001 && Math.abs(s.musicBus.gain.value-.4)<.001;
+      }), 'the end of a hit restores the selected music level');
+
+      await menu.tap();
+      await effectsVolume.fill('0');
+      await primary.tap();
+      await waitPlaying(page);
+      const musicOnly = await page.evaluate(sampleOutput, true);
+      check(musicOnly.rms > .001 && !musicOnly.voicesScheduled &&
+        await page.evaluate(() => CR.game.sound.sfxBus.gain.value === 0 && Math.abs(CR.game.sound.musicDuck.gain.value-.72)<.001),
+        'zero effects keeps music audible without clicks, impacts or ducking');
+      await menu.tap();
+      await musicVolume.fill('0');
+      await primary.tap();
+      await page.waitForTimeout(180);
+      const silent = await page.evaluate(sampleOutput, true);
+      check((await songState(page)).paused && silent.peak < .00001 && !silent.voicesScheduled,
+        'zero on both sliders silences the post-limiter output');
+      await menu.tap();
+      await effectsVolume.fill('67');
+      await primary.tap();
+      const zeroMusic = await page.evaluate(sampleOutput, true);
+      const heldTime = (await songState(page)).time;
+      check((await songState(page)).paused && zeroMusic.peak > .01 && zeroMusic.voicesScheduled > 0 &&
+        await page.evaluate(() => CR.game.sound.musicBus.gain.value===0), 'zero music allows effects with no song leakage');
+      await menu.tap();
+      await musicVolume.fill('40');
+      check((await songState(page)).paused, 'adjusting music while paused leaves the transport stopped');
+      await primary.tap();
+      await waitPlaying(page, heldTime);
+      check((await songState(page)).time < heldTime + 3 && (await songState(page)).counts.loads === 1,
+        'raising music from zero resumes in place without a reload');
+      proof.mix = { musicOnly, silent, zeroMusic };
 
       await menu.tap();
       await music.tap();
@@ -266,7 +314,8 @@ try {
       'SOUND OFF pauses music and silences all effects');
       await menu.tap();
       await sound.tap();
-      await volume.fill('100');
+      await musicVolume.fill('100');
+      await effectsVolume.fill('100');
       await primary.tap();
       await waitPlaying(page, muted.time);
       check((await songState(page)).time < muted.time + 3, 'unmute resumes the existing position');
@@ -299,7 +348,8 @@ try {
     CR.game.sound.loadedLevel === 3 && CR.game.state === 'playing' && window.__audioCounts.vibrations === 0),
   'rapid pause/resume and level switches recover without stale media errors or vibration');
   await menu.tap();
-  await volume.fill('40');
+  await musicVolume.fill('40');
+  await effectsVolume.fill('75');
   await music.tap();
   await page.reload();
   check(await dormant() && await music.getAttribute('aria-pressed') === 'false' &&
@@ -316,8 +366,8 @@ try {
   await menu.tap();
   await sound.tap();
   await page.reload();
-  check(await dormant() && await volume.inputValue() === '40' && await sound.getAttribute('aria-pressed') === 'false',
-    'muted reload preserves volume and initializes no audio');
+  check(await dormant() && await musicVolume.inputValue() === '40' && await effectsVolume.inputValue() === '75' &&
+    await sound.getAttribute('aria-pressed') === 'false', 'muted reload preserves the mix and initializes no audio');
   await primary.tap();
   check(await dormant(), 'master mute starts gameplay without an audio graph');
   proof.lifecycle = { restart, rapid, lateEnable };

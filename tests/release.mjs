@@ -49,7 +49,10 @@ try {
   check(await normal.locator('.level-pick').count() === 0 && !await normal.locator('#levelSelectBox').isVisible(), 'first-ever release requires the full sequential run');
   check((await normal.locator('#overlaySubtitle').textContent())?.includes('unlock Level Select'), 'fresh release explains the unlock rule');
   check(await normal.locator('#downloadBtn').isVisible() && await normal.locator('#installBtn').isVisible(), 'start menu exposes offline download and home-screen help');
-  check(await normal.locator('#volumeSlider').isVisible() && await normal.locator('#volumeSlider').inputValue() === '100', 'start menu exposes full-volume adjustment');
+  const music = normal.getByRole('slider', { name: 'Music volume' });
+  const effects = normal.getByRole('slider', { name: 'Sound effects volume' });
+  check(await music.isVisible() && await effects.isVisible() && await music.inputValue() === '100' &&
+    await effects.inputValue() === '100', 'new players start with both channels at full volume');
   check(await normal.evaluate(() => window.__audioCreated === 0), 'no AudioContext before gesture');
   await normal.locator('#installBtn').tap();
   check(await normal.locator('#installHelp').isVisible() && (await normal.locator('#overlaySubtitle').textContent()).includes('unlock Level Select'), 'install guidance does not overwrite the game objective');
@@ -57,11 +60,21 @@ try {
   check(!await normal.locator('#installHelp').isVisible(), 'Escape dismisses home-screen help');
   await normal.locator('#soundBtn').click();
   check(await normal.locator('#soundBtn').textContent() === 'SOUND: OFF', 'sound toggle disables');
-  await normal.locator('#volumeSlider').fill('40');
-  check(await normal.locator('#volumeValue').textContent() === '40%' && await normal.evaluate(() => localStorage.getItem('karambe-audio-volume') === '0.40'), 'volume adjustment updates and persists while muted');
+  await normal.evaluate(() => localStorage.setItem('karambe-audio-volume','0.40'));
+  await normal.reload();
+  check(await music.inputValue() === '40' && await effects.inputValue() === '40', 'both channels inherit the old saved volume');
+  await music.fill('0');
+  await normal.reload();
+  check(await music.inputValue() === '0' && await effects.inputValue() === '40', 'an explicit zero survives reload while the other channel keeps its old level');
+  await music.fill('31');
+  await effects.fill('79');
+  check(await normal.locator('#musicVolumeValue').textContent() === '31%' &&
+    await normal.locator('#effectsVolumeValue').textContent() === '79%' &&
+    await music.getAttribute('aria-valuetext') === '31 percent' && await effects.getAttribute('aria-valuetext') === '79 percent',
+    'independent percentages and accessible values update while muted');
   await normal.reload();
   check(await normal.locator('#soundBtn').textContent() === 'SOUND: OFF', 'mute preference persists');
-  check(await normal.locator('#volumeSlider').inputValue() === '40' && await normal.locator('#volumeValue').textContent() === '40%', 'volume preference persists');
+  check(await music.inputValue() === '31' && await effects.inputValue() === '79', 'both channel preferences survive reload');
   check(await normal.evaluate(() => window.__audioCreated === 0), 'muted reload does not initialize audio');
   await normal.locator('#primaryBtn').click();
   check(await normal.locator('#overlay').evaluate(el => !el.classList.contains('open')), 'normal menu starts playable release');
@@ -100,7 +113,7 @@ try {
     check(await sequential.evaluate(() => CR.game.canSplits.length === 3 && CR.game.levelCans === 3), `Level ${level} records three deliveries/splits`);
     if (level < 3) {
       check(await sequential.evaluate(() => localStorage.getItem('karambe-water-run-full-clear') === null && !CR.game.fullRunUnlocked), `Level ${level} keeps Level Select locked`);
-      await sequential.locator('#volumeSlider').focus();
+      await sequential.locator('#effectsVolumeSlider').focus();
       await sequential.keyboard.press('Tab');
       check(await sequential.evaluate(() => document.activeElement?.id === 'primaryBtn'), `Level ${level} dialog focus trap skips hidden Level Select descendants`);
       await sequential.locator('#primaryBtn').click();
@@ -146,7 +159,11 @@ try {
     Storage.prototype.getItem=Storage.prototype.setItem=()=>{ throw new DOMException('Storage disabled','SecurityError'); };
   });
   await restricted.goto(base + '/instrumented.html');
+  await restricted.locator('#musicVolumeSlider').fill('26');
+  await restricted.locator('#effectsVolumeSlider').fill('0');
   await restricted.locator('#primaryBtn').tap();
+  check(await restricted.evaluate(() => Math.abs(CR.game.sound.musicBus.gain.value - .26) < .0001 &&
+    CR.game.sound.sfxBus.gain.value === 0), 'independent volume remains usable when storage is blocked');
   for(let level=1;level<=3;level++) {
     await threeCans(restricted);
     if(level<3) await restricted.locator('#primaryBtn').tap();
@@ -171,24 +188,25 @@ try {
   await dev.locator('#primaryBtn').click();
   check(await dev.evaluate(() => {
     const sound = CR.game.sound;
-    sound.setVolume(1);
-    return sound.master.gain.value === 6 && sound.limiter.threshold.value === -1 && sound.limiter.ratio.value === 20 && Boolean(sound.peakGuard.curve);
+    return sound.musicBus.gain.value === 1 && sound.sfxBus.gain.value === 1 && sound.master.gain.value === 6 &&
+      sound.limiter.threshold.value === -1 && sound.limiter.ratio.value === 20 && Boolean(sound.peakGuard.curve);
   }), '100% volume uses the louder limited output path');
   const volumePath = await dev.evaluate(() => {
     const sound = CR.game.sound;
-    sound.setVolume(.4);
-    const reduced = sound.master.gain.value;
+    sound.setMusicVolume(.4);
+    sound.setEffectsVolume(.8);
     sound.setEnabled(false);
     const muted = sound.master.gain.value;
     sound.setEnabled(true);
-    const restored = sound.master.gain.value;
-    sound.setVolume(1);
-    return { reduced, muted, restored };
+    return { muted, master:sound.master.gain.value, music:sound.musicBus.gain.value, effects:sound.sfxBus.gain.value };
   });
-  check(Math.abs(volumePath.reduced - 2.4) < .0001 && volumePath.muted === 0 && Math.abs(volumePath.restored - 2.4) < .0001, 'volume scales the louder output and mute restores the selected level');
+  check(volumePath.muted === 0 && volumePath.master === 6 && Math.abs(volumePath.music-.4) < .0001 &&
+    Math.abs(volumePath.effects-.8) < .0001, 'master mute preserves both independent levels');
   for (let level = 1; level <= 3; level++) {
     await dev.evaluate(n => CR.game.startLevel(n), level);
     await dev.waitForFunction(() => !document.getElementById('soundtrack').paused);
+    check(await dev.evaluate(() => Math.abs(CR.game.sound.musicBus.gain.value-.4)<.0001 &&
+      Math.abs(CR.game.sound.sfxBus.gain.value-.8)<.0001), `Level ${level} preserves the chosen mix`);
     const before = await dev.evaluate(() => document.getElementById('soundtrack').currentTime);
     await dev.waitForTimeout(750);
     const data = await dev.evaluate(() => ({ ...CR.game.sound.diagnostics, contextState: CR.game.sound.ctx?.state }));

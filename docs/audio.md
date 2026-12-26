@@ -36,15 +36,22 @@ The previous recording by falloutmule remains intact in
   A retry leaves the track and stopwatch running.
 - Menus, level completion, blur, page hiding and navigation stop playback.
   Resume continues at the saved position on that route.
-- **Sound** is the master switch. **Music** lets players hear effects alone.
-  **Volume** controls the shared output from 10 to 100 percent. The settings
-  survive reload when browser storage is available.
+- **Music** and **Effects** each range from 0% to 100% in one-point steps.
+  They default to 100%. On an older installation, each slider inherits the
+  saved shared volume until changed. Independent settings persist in
+  `karambe-music-volume` and `karambe-effects-volume` when storage is available.
+- **Sound** mutes both channels. The **Music** switch pauses just the score.
+  Neither switch changes the slider values. Music at zero pauses playback
+  in place. Setting Effects to zero stops cue generation, including clicks.
+  Releasing the Effects slider above zero samples a click if sound is on.
 - Neither page load nor a muted start creates an AudioContext. One audio
   element streams the active data URL through one Web Audio media source.
   Old play promises cannot interfere with a newly selected track.
 - The effects bus includes short movement, water, impact, menu and control
   sounds. A seeded noise buffer is independent of gameplay. Hit, block and
-  retry cues briefly lower the music.
+  retry cues briefly lower the music through a separate gain node. They
+  cannot overwrite the chosen music volume. With effects at zero, these
+  cues leave the music alone.
 - Master gain reaches 6 at 100 percent. A compressor starts at −1 dB and a
   smooth final limiter bounds sample magnitude at 0.95.
 
@@ -55,7 +62,8 @@ to recordings, actual loop wraps, seek and resume behavior, effects-only play,
 muted starts, gesture gating, and rapid source changes. It downloads the
 standalone HTML and plays each track in Chrome with networking disabled.
 
-The test samples the live graph with effects and renders every stereo frame
+The test samples the live graph with music alone, effects alone, both
+channels muted and both active. It also renders every stereo frame
 through the same gain, compressor and peak guard in a test-only offline
 context. At maximum volume, the three renders measured approximately 0.313,
 0.380 and 0.379 RMS. Each peaked at 0.95 with zero samples at or beyond full
@@ -64,4 +72,5 @@ still need a physical Samsung check.
 
 The Pages gate checks the served artifact byte-for-byte and identifies each
 playing media source by digest. It verifies the first track in the fresh
-public game, then plays all three levels from the public Dev Menu.
+public game, changes the mix in the pause menu and checks that those values
+survive opening and playing all three levels from the public Dev Menu.

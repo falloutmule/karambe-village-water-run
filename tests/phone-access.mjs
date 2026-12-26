@@ -97,6 +97,30 @@ async function touch(ids, holdMs = 360) {
   assert.equal(await page.locator('[data-control-active="true"]').count(), 0, `${ids.join('+')} releases cleanly`);
 }
 
+async function dragVolume(channel, targetPercent) {
+  const slider = page.locator('#' + channel + 'VolumeSlider');
+  const other = page.locator(channel === 'music' ? '#effectsVolumeSlider' : '#musicVolumeSlider');
+  const before = await other.inputValue();
+  const value = Number(await slider.inputValue());
+  await slider.scrollIntoViewIfNeeded();
+  const rect = await slider.boundingBox();
+  assert.ok(rect && rect.height >= 44 && rect.width >= 120, channel + ' has a usable touch target');
+  const cdp = await page.context().newCDPSession(page);
+  const point = percent => ({id: 1, x: rect.x + 8 + (rect.width-16)*percent/100, y: rect.y + rect.height/2});
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(value)] });
+    for (let i = 1; i <= 5; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(value + (targetPercent-value)*i/5)] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally { await cdp.detach(); }
+  const final = await slider.inputValue();
+  assert.ok(Math.abs(Number(final) - targetPercent) <= 4, channel + ' follows the finger, got ' + final);
+  assert.equal(await other.inputValue(), before, channel + ' leaves the other volume unchanged');
+  assert.equal(await page.locator('#' + channel + 'VolumeValue').textContent(), final + '%');
+  return final;
+}
+
 async function exerciseControls(label) {
   assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky', `${label}: clicky controls by default`);
   await installTouchObserver();
@@ -134,8 +158,25 @@ try {
     const installRect = await page.locator('#installBtn').boundingBox();
     assert.ok(installRect.y + installRect.height <= height);
     checks.push(`fresh release locks selector and shows download ${width}x${height}`);
+    if (width === 320) {
+      const music = await dragVolume('music', 32);
+      const effects = await dragVolume('effects', 74);
+      await page.reload();
+      assert.equal(await page.locator('#musicVolumeSlider').inputValue(), music);
+      assert.equal(await page.locator('#effectsVolumeSlider').inputValue(), effects);
+      checks.push('independent touchscreen slider drags survive a reload on the short phone');
+    }
     await page.locator('#primaryBtn').tap();
     await exerciseControls(`${width}x${height}`);
+    if (width === 390) {
+      await page.locator('#menuBtn').tap();
+      await dragVolume('music', 82);
+      await dragVolume('effects', 35);
+      assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused));
+      await page.locator('#primaryBtn').tap();
+      await page.waitForFunction(() => !document.getElementById('soundtrack').paused);
+      checks.push('pause menu supports two independent touch drags and a clean music resume');
+    }
   }
 
   const downloadContext = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, acceptDownloads: true });
@@ -157,6 +198,9 @@ try {
   assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky');
   assert.equal(await page.locator('.level-pick').count(), 0);
   checks.push('downloaded game defaults to clicky controls with Level Select locked');
+  await dragVolume('music', 57);
+  await dragVolume('effects', 24);
+  checks.push('both volume sliders work by touch in the downloaded game');
   await page.goto(pathToFileURL(downloadedPath).href + '?dev=1');
   assert.equal(await page.locator('.level-pick').count(), 3);
   for (let index = 0; index < 3; index++) {

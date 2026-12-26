@@ -1,9 +1,11 @@
 # Engineering verification
 
-## Clicky controls by default
+## Independent music and effects volume
 
-Build `karambe-clicky-default1` contains 8,333,833 bytes. Its SHA-256 is
-`d1d84464ce4f50fecb432af506983d54a1a5c04011708f3cf97c105184bbae72`.
+Build `karambe-mixer2` contains 8,336,430 bytes. Its SHA-256 is
+`aee886f6d305dfc315f36263cb8e243740a0941da73921e31e4e92f6d1ec0751`.
+The two channel volumes are independent of master mute. Each channel
+inherits the previous shared preference until its own volume is saved.
 The public game, Dev Menu and offline download start with the same raised
 controls. The previous `?clicky=1` links remain valid. Only `?clicky=0`
 requests the standard controls. Neither setting changes level access.
@@ -24,13 +26,13 @@ control typing and source parity before the browser tests.
 | --- | --- |
 | Gameplay | 62 checks include the missing bridge, a running jump over it, the ladder after an overshoot, spring stop, full-can restrictions, collision identity, hazard retries, uninterrupted timer and render purity. |
 | Controls | 226 assertions plus trusted Chrome multitouch, cancel, move batching, unfrozen long holds, keyboard and assistive activation. |
-| Release | 77 checks cover default and alternate controls, focus, modal isolation, restart confirmation, first-clear persistence, blocked storage, Dev Menu isolation, audio settings, download parity and offline execution. |
-| Soundtrack | 68 checks cover three embedded track digests, actual wraps, retries, pause, rapid switching, music mute, offline playback and all stereo samples at maximum output. |
+| Release | 83 checks cover default and alternate controls, focus, modal isolation, restart confirmation, first-clear persistence, blocked storage, Dev Menu isolation, saved volume migration, independent levels, download parity and offline execution. |
+| Soundtrack | 75 checks cover three embedded track digests, actual wraps, retries, pause, rapid switching, isolated music and effects output, zero-volume silence, offline playback and all stereo samples at maximum output. |
 | Hazard routes | Each route repeats twice with hazards on. Level 2 takes 78.825 simulated seconds and 12 blocks. Level 3 takes 80.225 seconds, 18 blocks and 6 snake defeats. Each finishes without retries. |
 | Full campaign | The keyboard route delivers nine cans in order in 238.48 simulated seconds without retries. The fresh and reloaded release verify the initial lock and subsequent Level Select persistence. |
 | Live play | Trusted Chrome touches complete a delivery with music and the ordinary frame loop running. LEFT stays held at the spring before a second finger presses CAN. The test checks the first return prompt, contact release, silence and idle frames while paused, resize and resume. |
-| Artwork | 75 checks cover phone and desktop layouts, standard and clicky controls, illustrated finish, all 15 poses, decode cost, offline rendering and damaged-asset recovery. |
-| Phone access | Fresh starts at 320×568, 390×844 and 412×915, every control with sound on and off, simultaneous contacts, native defaults and an exact downloaded file. |
+| Artwork | 76 checks cover phone and desktop layouts, two 44-pixel slider targets, standard and clicky controls, illustrated finish, all 15 poses, decode cost, offline rendering and damaged-asset recovery. |
+| Phone access | Fresh starts at 320×568, 390×844 and 412×915, independent touch drags in the start and pause menus and downloaded game, every control with sound on and off, simultaneous contacts and native defaults. |
 
 The campaign fixture exposes game state to observe progress and advance the
 fixed clock. It exercises ordinary keyboard actions without changing positions,
@@ -50,8 +52,8 @@ Every push now has separate test, deploy and live-verification jobs. The verifie
 retries until the [Pages game](https://falloutmule.github.io/karambe-village-water-run/)
 exactly matches committed `index.html`, then checks the read-only self-check,
 fresh-install Level Select lock, isolated public Dev Menu, trusted Touch cancellation,
-CDP multitouch, the embedded artwork, the pause UI and playback of each level’s
-track by digest. It records served bytes, SHA-256, retry
+CDP multitouch, the embedded artwork, the pause UI, volume persistence and
+playback of each level’s track by digest. It records served bytes, SHA-256, retry
 observations and runtime evidence in the workflow's `live-pages-proof` artifact.
 
 ## Phone-first testing access

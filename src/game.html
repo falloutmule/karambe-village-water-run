@@ -55,7 +55,18 @@
       <button id="soundBtn" class="switch" type="button" aria-pressed="true">SOUND: ON</button>
       <button id="musicBtn" class="switch" type="button" aria-pressed="true">MUSIC: ON</button>
     </div>
-    <label class="sound-adjust" for="volumeSlider"><span>VOLUME</span><input id="volumeSlider" type="range" min="10" max="100" step="10" value="100" aria-label="Game volume"><output id="volumeValue" for="volumeSlider">100%</output></label>
+    <div class="volumes" role="group" aria-label="Volume">
+      <div class="sound-adjust">
+        <label for="musicVolumeSlider">Music</label>
+        <input id="musicVolumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Music volume">
+        <output id="musicVolumeValue" for="musicVolumeSlider">100%</output>
+      </div>
+      <div class="sound-adjust">
+        <label for="effectsVolumeSlider">Effects</label>
+        <input id="effectsVolumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Sound effects volume">
+        <output id="effectsVolumeValue" for="effectsVolumeSlider">100%</output>
+      </div>
+    </div>
     <div id="musicTitle" class="track hidden"></div>
     <div class="access">
       <a id="downloadBtn" href="index.html" download="Karambe-Village-Water-Run.html" aria-label="Download offline game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-6-5 6 6 6-6M3 15v6h18v-6"/></svg>Save offline</a>

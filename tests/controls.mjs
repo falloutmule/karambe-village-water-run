@@ -46,11 +46,15 @@ try {
   }), [true, false], 'Space activates the focused jump proxy without placing or retrieving the can');
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => CR.game.state), 'paused', 'Escape opens the pause menu');
-  await page.locator('#volumeSlider').focus();
-  const volume = await page.locator('#volumeSlider').inputValue();
-  await page.keyboard.press('ArrowLeft');
-  assert.equal(Number(await page.locator('#volumeSlider').inputValue()), Number(volume) - 10, 'volume slider receives native arrow keys');
-  await page.keyboard.press('ArrowRight');
+  for (const channel of ['music', 'effects']) {
+    const slider = page.locator('#' + channel + 'VolumeSlider');
+    await slider.focus();
+    const volume = Number(await slider.inputValue());
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(Number(await slider.inputValue()), volume - 1, channel + ' slider receives native arrow keys');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(Number(await slider.inputValue()), volume);
+  }
   await page.locator('#primaryBtn').focus();
   await page.keyboard.press('Space');
   assert.equal(await page.evaluate(() => CR.game.state), 'playing', 'Space resumes from the pause menu');

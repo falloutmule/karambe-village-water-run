@@ -144,11 +144,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   background:radial-gradient(circle 5px at 18px 50%, #ffda72 94%, transparent 100%), #24495a;
 }
 .sound-adjust {
-  display:grid; grid-template-columns:auto minmax(0,1fr) 43px; align-items:center; gap:10px;
+  display:grid; grid-template-columns:64px minmax(0,1fr) 43px; align-items:center; gap:8px;
   min-height:44px; padding:0; color:#213d4e; font:800 12px system-ui,sans-serif; letter-spacing:.055em;
 }
-#volumeSlider { width:100%; height:44px; margin:0; accent-color:#203d50; cursor:pointer; touch-action:pan-x; }
-#volumeValue { text-align:right; font-variant-numeric:tabular-nums; }
+.sound-adjust label { text-align:left; text-transform:uppercase; }
+.sound-adjust input { width:100%; min-width:0; height:44px; margin:0; accent-color:#203d50; cursor:pointer; touch-action:pan-y; }
+.sound-adjust input:focus-visible { outline-offset:-2px; }
+#effectsVolumeSlider { accent-color:#9a4427; }
+.sound-adjust output { text-align:right; font-variant-numeric:tabular-nums; }
 .track, .offline-status { color:#675035; font:600 13px/1.45 system-ui,sans-serif; }
 .track { font:italic 600 15px Georgia,serif; }
 .access:not(:has(.hidden)) { border-top:1px solid #bfab83; }
@@ -206,12 +209,20 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
 }
 @media (max-height:670px) {
   .panel { padding-block:8px 5px; --edge:14px; }
-  #overlay[data-mode="start"] #posterHero { max-height:30dvh; }
+  #overlay[data-mode="start"] #posterHero { max-height:clamp(92px,calc(100dvh - 438px),30dvh); }
   #overlaySubtitle span { margin-top:2px; }
   #overlay[data-mode="start"] #overlaySubtitle strong { font-size:14px; }
   .rules { font-size:13px; }
   .rule { padding:5px 0; }
   .stats { gap:3px 10px; font-size:12px; }
+}
+@media (max-height:610px) {
+  #overlay[data-mode="start"] .panel { padding-block:5px 4px; }
+  #overlay[data-mode="start"] #posterLogo { height:38px; }
+  #overlay[data-mode="start"] h1 { margin:1px 0 4px; }
+  #overlay[data-mode="start"] #posterHero { max-height:clamp(100px,calc(100dvh - 416px),30dvh); object-position:50% 40%; }
+  #overlay[data-mode="start"] #overlaySubtitle { margin:5px 0 6px; }
+  #overlay[data-mode="start"] .options { margin-bottom:0; }
 }
 @media (prefers-reduced-motion:reduce) { .control, .control::after, .control .sfhs-mobile-control-label, .action, .level-pick { transition:none!important; } }
 
@@ -262,7 +273,18 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       <button id="soundBtn" class="switch" type="button" aria-pressed="true">SOUND: ON</button>
       <button id="musicBtn" class="switch" type="button" aria-pressed="true">MUSIC: ON</button>
     </div>
-    <label class="sound-adjust" for="volumeSlider"><span>VOLUME</span><input id="volumeSlider" type="range" min="10" max="100" step="10" value="100" aria-label="Game volume"><output id="volumeValue" for="volumeSlider">100%</output></label>
+    <div class="volumes" role="group" aria-label="Volume">
+      <div class="sound-adjust">
+        <label for="musicVolumeSlider">Music</label>
+        <input id="musicVolumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Music volume">
+        <output id="musicVolumeValue" for="musicVolumeSlider">100%</output>
+      </div>
+      <div class="sound-adjust">
+        <label for="effectsVolumeSlider">Effects</label>
+        <input id="effectsVolumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Sound effects volume">
+        <output id="effectsVolumeValue" for="effectsVolumeSlider">100%</output>
+      </div>
+    </div>
     <div id="musicTitle" class="track hidden"></div>
     <div class="access">
       <a id="downloadBtn" href="index.html" download="Karambe-Village-Water-Run.html" aria-label="Download offline game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-6-5 6 6 6-6M3 15v6h18v-6"/></svg>Save offline</a>
@@ -1476,6 +1498,20 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   var titles = ["Spring Path", "Stone Steps", "The Last Ascent"];
   var MUSIC_GAIN = 0.72;
   var MAX_MASTER_GAIN = 6;
+  var MUSIC_VOLUME_KEY = "karambe-music-volume";
+  var EFFECTS_VOLUME_KEY = "karambe-effects-volume";
+  function readVolume(key, fallback) {
+    const value = Number.parseFloat(localStorage.getItem(key));
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+  }
+  function saveVolume(key, value) {
+    const level = Math.max(0, Math.min(1, value));
+    try {
+      localStorage.setItem(key, level.toFixed(2));
+    } catch {
+    }
+    return level;
+  }
   var SoundBank = class {
     constructor() {
       this.ctx = null;
@@ -1483,6 +1519,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       this.limiter = null;
       this.peakGuard = null;
       this.musicBus = null;
+      this.musicDuck = null;
       this.sfxBus = null;
       this.noiseBuffer = null;
       this.soundtrack = document.getElementById("soundtrack");
@@ -1492,19 +1529,21 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       this.soundtrackBlocked = false;
       this.enabled = true;
       this.musicEnabled = true;
-      this.volume = 1;
+      this.musicVolume = 1;
+      this.effectsVolume = 1;
       try {
         this.enabled = localStorage.getItem("karambe-audio-enabled") !== "0";
         this.musicEnabled = localStorage.getItem("karambe-music-enabled") !== "0";
-        const storedVolume = Number.parseFloat(localStorage.getItem("karambe-audio-volume"));
-        if (Number.isFinite(storedVolume)) this.volume = Math.min(1, Math.max(0.1, storedVolume));
+        const previous = readVolume("karambe-audio-volume", 1);
+        this.musicVolume = readVolume(MUSIC_VOLUME_KEY, previous);
+        this.effectsVolume = readVolume(EFFECTS_VOLUME_KEY, previous);
       } catch {
       }
       this.voices = /* @__PURE__ */ new Set();
       this.playing = false;
       this.level = 1;
       this.cooldowns = /* @__PURE__ */ new Map();
-      this.diagnostics = { unlocks: 0, scheduled: 0, sfxVoices: 0, controlCues: 0, activeVoices: 0, playing: false, enabled: this.enabled, volume: this.volume, level: 1, contextState: "unavailable", lastUnlockError: "", soundtrackStarts: 0, soundtrackPlaying: false, soundtrackTime: 0, soundtrackDuration: 0, soundtrackError: "" };
+      this.diagnostics = { unlocks: 0, scheduled: 0, sfxVoices: 0, controlCues: 0, activeVoices: 0, playing: false, enabled: this.enabled, musicVolume: this.musicVolume, effectsVolume: this.effectsVolume, level: 1, contextState: "unavailable", lastUnlockError: "", soundtrackStarts: 0, soundtrackPlaying: false, soundtrackTime: 0, soundtrackDuration: 0, soundtrackError: "" };
       this.soundtrack.addEventListener("playing", () => {
         if (!this.wantsMusic()) {
           this.pauseMusic();
@@ -1533,7 +1572,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
     }
     // Call only from direct gesture handlers. Synthesis never opens audio.
     unlock() {
-      if (!this.enabled || document.hidden) return;
+      if (!this.enabled || document.hidden || !this.effectsVolume && (!this.musicEnabled || !this.musicVolume)) return;
       try {
         if (!this.ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -1543,8 +1582,9 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
           this.limiter = this.ctx.createDynamicsCompressor();
           this.peakGuard = this.ctx.createWaveShaper();
           this.musicBus = this.ctx.createGain();
+          this.musicDuck = this.ctx.createGain();
           this.sfxBus = this.ctx.createGain();
-          this.master.gain.value = this.enabled ? MAX_MASTER_GAIN * this.volume : 0;
+          this.master.gain.value = MAX_MASTER_GAIN;
           this.limiter.threshold.value = -1;
           this.limiter.knee.value = 0;
           this.limiter.ratio.value = 20;
@@ -1558,14 +1598,15 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
             peakCurve[i] = Math.sign(value) * (magnitude <= 0.9 ? magnitude : 0.9 + 0.1 * (knee - knee * knee / 2));
           }
           this.peakGuard.curve = peakCurve;
-          this.musicBus.gain.value = MUSIC_GAIN;
-          this.sfxBus.gain.value = 1;
+          this.musicDuck.gain.value = MUSIC_GAIN;
+          this.musicBus.gain.value = this.musicVolume;
+          this.sfxBus.gain.value = this.effectsVolume;
           this.musicBus.connect(this.master);
           this.sfxBus.connect(this.master);
           this.master.connect(this.limiter);
           this.limiter.connect(this.peakGuard).connect(this.ctx.destination);
           this.soundtrackSource = this.ctx.createMediaElementSource(this.soundtrack);
-          this.soundtrackSource.connect(this.musicBus);
+          this.soundtrackSource.connect(this.musicDuck).connect(this.musicBus);
           const size = this.ctx.sampleRate;
           this.noiseBuffer = this.ctx.createBuffer(1, size, this.ctx.sampleRate);
           const data = this.noiseBuffer.getChannelData(0);
@@ -1595,7 +1636,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       }
       if (this.master) {
         this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-        const gain = this.enabled ? MAX_MASTER_GAIN * this.volume : 0;
+        const gain = this.enabled ? MAX_MASTER_GAIN : 0;
         this.master.gain.value = gain;
         this.master.gain.setValueAtTime(gain, this.ctx.currentTime);
       }
@@ -1613,27 +1654,26 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
     trackTitle(level) {
       return titles[level - 1];
     }
-    setVolume(value) {
-      this.volume = Math.min(1, Math.max(0.1, Number(value) || 1));
-      this.diagnostics.volume = this.volume;
-      try {
-        localStorage.setItem("karambe-audio-volume", this.volume.toFixed(2));
-      } catch {
-      }
-      if (this.master && this.ctx) {
-        const gain = this.enabled ? MAX_MASTER_GAIN * this.volume : 0;
-        this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-        this.master.gain.value = gain;
-        this.master.gain.setValueAtTime(gain, this.ctx.currentTime);
-      }
+    setMusicVolume(value) {
+      if (!Number.isFinite(value)) return;
+      this.musicVolume = saveVolume(MUSIC_VOLUME_KEY, value);
+      this.diagnostics.musicVolume = this.musicVolume;
+      if (this.musicBus) this.musicBus.gain.value = this.musicVolume;
+      if (!this.musicVolume) this.pauseMusic();
+    }
+    setEffectsVolume(value) {
+      if (!Number.isFinite(value)) return;
+      this.effectsVolume = saveVolume(EFFECTS_VOLUME_KEY, value);
+      this.diagnostics.effectsVolume = this.effectsVolume;
+      if (this.sfxBus) this.sfxBus.gain.value = this.effectsVolume;
     }
     pauseMusic() {
       this.soundtrackPending = null;
       this.soundtrack.pause();
       this.diagnostics.soundtrackPlaying = false;
-      if (this.musicBus) {
-        this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime);
-        this.musicBus.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
+      if (this.musicDuck) {
+        this.musicDuck.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicDuck.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
       }
     }
     stopAll() {
@@ -1650,7 +1690,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       this.diagnostics.activeVoices = 0;
     }
     available() {
-      return this.enabled && !document.hidden && this.ctx?.state === "running" && this.voices.size < 48;
+      return this.enabled && this.effectsVolume > 0 && !document.hidden && this.ctx?.state === "running" && this.voices.size < 48;
     }
     track(source, amp, at, duration, category) {
       const voice = { source, amp };
@@ -1695,12 +1735,13 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       return this.track(source, amp, at, duration, "sfxVoices");
     }
     duckMusic(amount = 0.42, duration = 0.18) {
-      if (!this.musicBus || !this.ctx) return;
+      if (!this.musicDuck || !this.effectsVolume || !this.wantsMusic()) return;
       const now = this.ctx.currentTime;
-      this.musicBus.gain.cancelScheduledValues(now);
-      this.musicBus.gain.setValueAtTime(this.musicBus.gain.value, now);
-      this.musicBus.gain.linearRampToValueAtTime(amount, now + 0.025);
-      this.musicBus.gain.linearRampToValueAtTime(MUSIC_GAIN, now + duration);
+      const gain = this.musicDuck.gain;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(gain.value, now);
+      gain.linearRampToValueAtTime(amount, now + 0.025);
+      gain.linearRampToValueAtTime(MUSIC_GAIN, now + duration);
     }
     limited(name, interval, effect) {
       if (!this.available()) return;
@@ -1722,7 +1763,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       this.unlock();
     }
     wantsMusic() {
-      return this.playing && this.enabled && this.musicEnabled && !document.hidden && !!this.ctx;
+      return this.playing && this.enabled && this.musicEnabled && this.musicVolume > 0 && !document.hidden && !!this.ctx;
     }
     playSoundtrack() {
       if (!this.wantsMusic() || this.soundtrackBlocked || this.soundtrackPending || !this.soundtrack.paused) return;
@@ -1851,7 +1892,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   };
 
   // src/game.js
-  var BUILD_ID = "karambe-clicky-default1";
+  var BUILD_ID = "karambe-mixer2";
   var SAVE_VERSION = 1;
   var WORLD_W = 480;
   var WORLD_H = 860;
@@ -4240,8 +4281,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
     const panel = overlay.querySelector(".panel");
     const installHelp = $("installHelp");
     const musicTitle = $("musicTitle");
-    const volumeSlider = $("volumeSlider");
-    const volumeValue = $("volumeValue");
+    const musicVolume = $("musicVolumeSlider");
+    const effectsVolume = $("effectsVolumeSlider");
     const downloadBtn = $("downloadBtn");
     const installBtn = $("installBtn");
     const offlineStatus = $("offlineStatus");
@@ -4262,17 +4303,24 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
         subtitle.append(hint);
       }
     }
+    function renderVolume(slider, output, level) {
+      const percent = Math.round(level * 100);
+      slider.value = String(percent);
+      slider.setAttribute("aria-valuetext", `${percent} percent`);
+      output.value = `${percent}%`;
+    }
+    function renderTrackTitle() {
+      musicTitle.classList.toggle("hidden", !game2.sound.enabled || !game2.sound.musicEnabled || !game2.sound.musicVolume || overlay.dataset.mode === "start");
+    }
     function renderSoundSettings() {
-      const percent = Math.round(game2.sound.volume * 100);
       soundBtn.textContent = `SOUND: ${game2.sound.enabled ? "ON" : "OFF"}`;
       soundBtn.setAttribute("aria-pressed", String(game2.sound.enabled));
       musicBtn.textContent = `MUSIC: ${game2.sound.musicEnabled ? "ON" : "OFF"}`;
       musicBtn.setAttribute("aria-pressed", String(game2.sound.musicEnabled));
       musicTitle.textContent = `♫   ${game2.sound.trackTitle(game2.level)}`;
-      musicTitle.classList.toggle("hidden", !game2.sound.enabled || !game2.sound.musicEnabled || overlay.dataset.mode === "start");
-      volumeSlider.value = String(percent);
-      volumeSlider.setAttribute("aria-valuetext", `${percent} percent`);
-      volumeValue.textContent = `${percent}%`;
+      renderTrackTitle();
+      renderVolume(musicVolume, $("musicVolumeValue"), game2.sound.musicVolume);
+      renderVolume(effectsVolume, $("effectsVolumeValue"), game2.sound.effectsVolume);
     }
     primary.addEventListener("click", () => {
       game2.sound.unlock();
@@ -4524,12 +4572,17 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
       game2.sound.setMusicEnabled(!game2.sound.musicEnabled);
       renderSoundSettings();
     });
-    volumeSlider.addEventListener("input", () => {
-      game2.sound.setVolume(Number(volumeSlider.value) / 100);
-      renderSoundSettings();
+    musicVolume.addEventListener("input", () => {
+      game2.sound.setMusicVolume(musicVolume.valueAsNumber / 100);
+      renderVolume(musicVolume, $("musicVolumeValue"), game2.sound.musicVolume);
+      renderTrackTitle();
     });
-    volumeSlider.addEventListener("change", () => {
-      if (!game2.sound.enabled) return;
+    effectsVolume.addEventListener("input", () => {
+      game2.sound.setEffectsVolume(effectsVolume.valueAsNumber / 100);
+      renderVolume(effectsVolume, $("effectsVolumeValue"), game2.sound.effectsVolume);
+    });
+    effectsVolume.addEventListener("change", () => {
+      if (!game2.sound.enabled || !game2.sound.effectsVolume) return;
       game2.sound.unlock();
       game2.sound.controlPress();
     });
