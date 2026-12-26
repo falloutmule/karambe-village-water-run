@@ -1,5 +1,38 @@
 # Village-poster artwork
 
+## Illustrated release
+
+The opening depicts the runner and chimp on the way to the spring. Delivering
+all nine cans reveals a second illustration of the water reaching the village.
+The title uses hand-authored SVG outlines. The game matches this print palette
+on its normal controls and on the opt-in clicky controls.
+
+The PNG masters in `src/assets/masters/` were created with the built-in image
+generator. `src/assets/scene-prompts.json` records the references and prompts.
+The game loads only the optimized WebPs. FFmpeg used Lanczos resampling and
+WebP compression level 6 for the following exports.
+
+| Master name | Runtime pixels | Quality | Use |
+| --- | --- | ---: | --- |
+| cover | 928 × 522 | 88 | Start screen |
+| homecoming | 900 × 300 | 88 | Nine-can finish |
+| terraces | 1,080 × 360 | 89 | Three transparent trail sections |
+| landmarks | 640 × 640 | 90 | Village, tank, spring and acacia |
+
+`src/terrain.js` draws paths along the collision slopes. The two bridge banks
+use a clipped strip, leaving exactly the walkable gap. The ladder rails and
+rungs are cached with the terrain. Dynamic boards stay translucent until the
+bridge is safe. `src/guidance.js` selects the next ladder and contextual tip.
+The HUD and prompts have separate bands outside the normal walking space.
+
+The phone art checks measured 1,241,300 encoded bytes and 14,678,272 decoded
+bytes for images and sprite stamps, within 2 MB and 16 MiB. The decoded count
+excludes display and compositing canvases. The tests inspect both control
+variants, the illustrated ending, readable primary actions, the atlas geometry,
+zero startup pixel reads and the fallback after damaged image data.
+
+The sections below document earlier art revisions.
+
 ## Movement and props in `karambe-actors2`
 
 The carrier has separate unladen and loaded jump silhouettes. A reach and a

@@ -7,6 +7,7 @@ interface GameControlsTarget {
   player?: { jumpBuffer: number };
   canPress?: { time: number } | null;
   sound: { unlock(): void; controlPress(): void };
+  canContext(): 'fill' | 'pour' | 'block' | null;
   cancelCanAction(): void;
   beginCanAction(): void;
   endCanAction(commit: boolean): void;
@@ -24,7 +25,8 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
   root.id = 'sfhs-game-controls';
   document.body.append(root);
 
-  type Transaction = { token: number; source: string; started: number; ended?: number; canceled: boolean };
+  type Work = 'fill' | 'pour';
+  type Transaction = { token: number; source: string; started: number; ended?: number; applied?: boolean; assist?: Work };
   type Action = { kind: 'jump' | 'begin' | 'end'; source: string; transaction?: Transaction };
   let handleContactEnd = (_event: MobileControlContactEnd) => {};
   const placeholder = { x: .01, y: .75, width: .2, height: .1 };
@@ -75,22 +77,36 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
   const assistiveMoves = new Set<'left' | 'right'>();
   const assistiveTimers = new Map<'left' | 'right', number>();
 
-  const clearCan = () => {
-    if (transaction) transaction.canceled = true;
+  const cancelCan = () => {
+    const current = transaction;
+    if (!current) return;
     transaction = null;
-    actions = actions.filter(action => action.kind === 'jump');
-    game.cancelCanAction();
+    if (current.applied) game.cancelCanAction();
+    else actions = actions.filter(action => action.transaction !== current);
   };
-  const beginCan = (source: string) => {
+  const beginCan = (source: string, assist?: Work) => {
+    if (transaction?.assist) cancelCan();
     if (transaction || !playing()) return;
-    transaction = { token: ++sequence, source, started: performance.now(), canceled: false };
+    transaction = { token: ++sequence, source, started: performance.now(), assist };
     actions.push({ kind: 'begin', source, transaction });
   };
   const endCan = (source: string, commit: boolean) => {
     if (!transaction || transaction.source !== source) return;
-    if (!commit) { clearCan(); return; }
+    if (!commit) { cancelCan(); return; }
     transaction.ended = performance.now();
     actions.push({ kind: 'end', source, transaction });
+    // Release input ownership now. Two separate taps may precede one frame.
+    transaction = null;
+  };
+  const useAssistiveCan = () => {
+    if (transaction?.assist) { cancelCan(); return; }
+    const context = game.canContext();
+    if (context === 'fill' || context === 'pour') {
+      beginCan('assistive:can', context);
+    } else {
+      beginCan('assistive:can');
+      endCan('assistive:can', true);
+    }
   };
   const movement = (snapshot: MobileControlsSnapshot = mobile.read()) => {
     const left = snapshot.controls.left;
@@ -109,7 +125,8 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
     actions = [];
     keys.clear();
     clearAssistiveMoves();
-    clearCan();
+    transaction = null;
+    game.cancelCanAction();
     mobile.releaseAll(reason);
     previous.clear();
     game.input.left = game.input.right = false;
@@ -120,7 +137,9 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
   handleContactEnd = event => {
     const source = `pointer:${event.identifier}`;
     if (event.controlId === 'can') endCan(source, event.kind === 'release' && playing());
-    if (event.kind === 'cancel') actions = actions.filter(action => action.source !== source);
+    if (event.kind === 'cancel' && event.controlId === 'jump') {
+      actions = actions.filter(action => action.kind !== 'jump' || action.source !== source);
+    }
   };
 
   const unsubscribe = mobile.subscribe(snapshot => {
@@ -145,7 +164,7 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
       if (!playing()) return;
       game.sound.unlock();
       if (id === 'jump') actions.push({ kind: 'jump', source: 'assistive:jump' });
-      if (id === 'can') { beginCan('assistive:can'); endCan('assistive:can', true); }
+      if (id === 'can') useAssistiveCan();
       if (id === 'left' || id === 'right') {
         const existing = assistiveTimers.get(id);
         if (existing !== undefined) clearTimeout(existing);
@@ -161,11 +180,12 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
   });
   listen(window, 'keydown', ((event: KeyboardEvent) => {
     const key = event.key.toLowerCase();
-    if (!supportedKeys.has(key) || (event.target as HTMLElement)?.matches?.('input,textarea,select,[contenteditable="true"]')) return;
+    if (!playing() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !supportedKeys.has(key)) return;
+    const target = event.target as HTMLElement;
+    if (target?.matches?.('input,textarea,select,[contenteditable="true"]') || (key === ' ' && target?.matches?.('.sr-control'))) return;
     event.preventDefault();
     if (event.repeat || keys.has(key)) return;
     if (key === 'escape') { releaseAll('menu'); document.getElementById('menuBtn')?.click(); return; }
-    if (!playing()) return;
     const wasCan = canKeys();
     keys.add(key);
     game.sound.unlock();
@@ -175,10 +195,9 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
   }) as EventListener);
   listen(window, 'keyup', ((event: KeyboardEvent) => {
     const key = event.key.toLowerCase();
-    if (!supportedKeys.has(key)) return;
+    if (!keys.delete(key)) return;
     event.preventDefault();
-    const hadKey = keys.delete(key);
-    if (hadKey && (key === ' ' || key === 'c') && !canKeys()) endCan('keyboard', playing());
+    if ((key === ' ' || key === 'c') && !canKeys()) endCan('keyboard', playing());
     movement();
   }) as EventListener);
 
@@ -222,23 +241,26 @@ export function createGameControls(game: GameControlsTarget, options: { clicky?:
   return {
     flush() {
       if (!playing()) {
-        if (mobile.read().activePointers.length || actions.length || keys.size || assistiveMoves.size) releaseAll('not-playing');
+        if (transaction || mobile.read().activePointers.length || actions.length || keys.size || assistiveMoves.size) releaseAll('not-playing');
         return mobile.read();
       }
       const snapshot = mobile.flush();
       movement(snapshot);
+      // End an assisted hold on completion or interruption, never as a placement tap.
+      if (transaction?.assist && (transaction.assist !== game.canContext() || (transaction.applied && !game.canPress))) cancelCan();
       const pending = actions;
       actions = [];
       for (const action of pending) {
         if (!playing()) break;
         if (action.kind === 'jump') { game.jump(); continue; }
         const current = action.transaction!;
-        if (current.canceled) continue;
-        if (action.kind === 'begin') game.beginCanAction();
+        if (action.kind === 'begin') {
+          game.beginCanAction();
+          current.applied = true;
+        }
         if (action.kind === 'end') {
           if (game.canPress) game.canPress.time = Math.max(game.canPress.time, ((current.ended ?? performance.now()) - current.started) / 1000);
           game.endCanAction(true);
-          if (transaction === current) transaction = null;
         }
       }
       return snapshot;

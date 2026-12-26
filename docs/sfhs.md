@@ -23,6 +23,13 @@ an accepted release of their original owner inside the control; interruption
 invalidates both pending actions and active CAN state. Keyboard aliases share a
 single CAN transaction and are cleared on lifecycle reset.
 
+Each completed contact releases ownership immediately. Two taps in the same
+render frame keep separate queued transactions. The accessible CAN proxy
+starts timed work at a spring or tank and cancels safely on a second activation,
+interruption or change of context. A physical CAN contact takes priority.
+Native menu buttons keep their Space activation and the slider keeps its
+arrow keys. Standard and clicky surfaces use the same SFHS input path.
+
 Two product adapters are deliberate: SFHS `pulse` fires on press, so CAN uses a
 validated hold/release transaction instead; SFHS holds can track outside their
 rectangle, while this game cancels on leave by dispatching a targeted cancellation

@@ -50,6 +50,10 @@ try {
   check(await normal.locator('#downloadBtn').isVisible() && await normal.locator('#installBtn').isVisible(), 'start menu exposes offline download and home-screen help');
   check(await normal.locator('#volumeSlider').isVisible() && await normal.locator('#volumeSlider').inputValue() === '100', 'start menu exposes full-volume adjustment');
   check(await normal.evaluate(() => window.__audioCreated === 0), 'no AudioContext before gesture');
+  await normal.locator('#installBtn').tap();
+  check(await normal.locator('#installHelp').isVisible() && (await normal.locator('#overlaySubtitle').textContent()).includes('unlock Level Select'), 'install guidance does not overwrite the game objective');
+  await normal.keyboard.press('Escape');
+  check(!await normal.locator('#installHelp').isVisible(), 'Escape dismisses home-screen help');
   await normal.locator('#soundBtn').click();
   check(await normal.locator('#soundBtn').textContent() === 'SOUND: OFF', 'sound toggle disables');
   await normal.locator('#volumeSlider').fill('40');
@@ -96,6 +100,8 @@ try {
     }
   }
   check(await sequential.evaluate(() => CR.game.state === 'over' && CR.game.fullRunUnlocked && localStorage.getItem('karambe-water-run-full-clear') === '1'), 'full sequential clear permanently unlocks selection');
+  check(await sequential.locator('#homecoming').isVisible() && (await sequential.locator('#overlaySubtitle').textContent()).includes('Level Select unlocked'), 'first clear shows the ending and the permanent unlock');
+  await sequential.screenshot({ path:'test-results/first-clear.png' });
   check(await sequential.locator('.level-pick').count() === 3 && await sequential.locator('#levelSelectBox').isVisible(), 'completion dialog exposes all three levels after unlock');
   await sequential.goto(base);
   check(await sequential.evaluate(() => !CR.game && !CR.dev), 'post-clear reload is unmodified release');
@@ -109,6 +115,38 @@ try {
   const single = await session();
   await single.goto(base + '/instrumented.html');
   check(await single.evaluate(() => CR.game.startLevel(3) === false && CR.game.state === 'ready'), 'fresh release cannot bypass progression through the game API');
+  await single.locator('#primaryBtn').tap();
+  await single.evaluate(()=>{CR.game.elapsed=1.15; CR.game.can.full=true; CR.game.deliverCan();});
+  await single.locator('#menuBtn').tap();
+  check((await single.locator('#overlaySubtitle').textContent()).includes('00:01.15'), 'stopwatch retains exact hundredths');
+  await single.locator('#secondaryBtn').tap();
+  check((await single.locator('#overlay').getAttribute('data-mode'))==='confirm', 'a banked can requires restart confirmation');
+  await single.keyboard.press('Escape');
+  check((await single.locator('#overlay').getAttribute('data-mode'))==='pause' && await single.evaluate(()=>CR.game.state==='paused' && CR.game.levelCans===1 && CR.game.elapsed===1.15), 'canceling restart preserves the run');
+  await single.locator('#homeBtn').tap();
+  await single.locator('#secondaryBtn').tap();
+  check(await single.evaluate(()=>CR.game.state==='ready') && (await single.locator('#overlay').getAttribute('data-mode'))==='start', 'confirmed exit returns to the title');
+  await single.locator('#primaryBtn').tap();
+  await single.evaluate(()=>localStorage.setItem('karambe-water-run-best-times','[27,29,35]'));
+  await threeCans(single);
+  check(await single.evaluate(()=>CR.game.bestTimes[0]===27 && localStorage.getItem('karambe-water-run-best-times')==='[27,29,35]'), 'an older tab cannot overwrite faster or unrelated stored records');
+  await single.locator('#secondaryBtn').tap();
+  await single.locator('#secondaryBtn').tap();
+  check(await single.evaluate(()=>CR.game.state==='playing' && CR.game.score===0 && CR.game.level===1 && CR.game.bestTimes[0]===27), 'confirmed restart clears deliveries and preserves saved bests');
+
+  const restricted = await session();
+  await restricted.addInitScript(()=>{
+    Storage.prototype.getItem=Storage.prototype.setItem=()=>{ throw new DOMException('Storage disabled','SecurityError'); };
+  });
+  await restricted.goto(base + '/instrumented.html');
+  await restricted.locator('#primaryBtn').tap();
+  for(let level=1;level<=3;level++) {
+    await threeCans(restricted);
+    if(level<3) await restricted.locator('#primaryBtn').tap();
+  }
+  check((await restricted.locator('#overlaySubtitle').textContent()).includes('this session') && await restricted.locator('.level-pick').count()===3,'storage failure leaves the session playable and explains the temporary unlock');
+  await restricted.reload();
+  check(await restricted.locator('.level-pick').count()===0,'blocked storage never bypasses fresh progression');
 
   const publicDev = await session({ manual: false });
   await publicDev.goto(`http://karambe.test:${server.address().port}/?dev=1`);

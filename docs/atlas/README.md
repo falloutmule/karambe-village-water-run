@@ -23,7 +23,7 @@ Arrow labels state important transitions and ownership. Cards provide the relati
 - `src/renderer.js`: static canvas layers and the complete read-only draw path. `src/loop.js` owns the fixed-step animation loop.
 - `src/ui.js`: accessible dialog, gated Level Select, statistics, sound/install/menu actions, focus management and live announcements. `src/storage.js` validates and stores best times, best total and the permanent full-run unlock.
 - `src/controls.ts`: product actions and keyboard/assistive input over the pinned `vendor/sfhs/mobile-controls` runtime. SFHS owns contacts, active visuals, release batching and the opt-in Android native Touch default suppression contract.
-- `src/audio.js`: product-local synthesized effects/music, persisted sound preference and scheduling diagnostics. `src/main.js` composes the modules and exposes the read-only production self-check.
+- `src/audio.js` routes the three embedded recordings and synthesized effects through the shared output, stores audio preferences and reports playback diagnostics. `src/main.js` composes the modules and exposes the read-only production self-check.
 - `src/game.html`: canonical HTML/CSS shell. `tools/build.mjs` bundles the manifest entry and inlines it into root `index.html`, the distributed game.
 
 The gameplay map deliberately separates the bank from the current can: delivery increments the bank, third delivery stops the timer, and a failed attempt only rolls the sun back to that can's segment. The arrows between levels summarize the required first full run; completing L1→L2→L3 permanently unlocks Level Select. Rock and snake eligibility remains tied to route/platform/connector state, not just visual overlap.

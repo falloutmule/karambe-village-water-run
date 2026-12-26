@@ -12,6 +12,11 @@ export function createGameUI(game) {
   const primary = $('primaryBtn');
   const secondary = $('secondaryBtn');
   const soundBtn = $('soundBtn');
+  const musicBtn = $('musicBtn');
+  const homeBtn = $('homeBtn');
+  const panel = overlay.querySelector('.panel');
+  const installHelp = $('installHelp');
+  const musicTitle = $('musicTitle');
   const volumeSlider = $('volumeSlider');
   const volumeValue = $('volumeValue');
   const downloadBtn = $('downloadBtn');
@@ -22,15 +27,50 @@ export function createGameUI(game) {
   const gameStatus = $('gameStatus');
   let primaryAction = () => {}, secondaryAction = () => {};
   let restoreFocus = null;
+  function describe(heading, detail = '') {
+    const main = document.createElement('strong');
+    main.textContent = heading;
+    subtitle.replaceChildren(main);
+    if (detail) {
+      const hint = document.createElement('span');
+      hint.textContent = detail;
+      subtitle.append(hint);
+    }
+  }
   function renderSoundSettings() {
     const percent = Math.round(game.sound.volume * 100);
     soundBtn.textContent = `SOUND: ${game.sound.enabled ? 'ON' : 'OFF'}`;
+    soundBtn.setAttribute('aria-pressed', String(game.sound.enabled));
+    musicBtn.textContent = `MUSIC: ${game.sound.musicEnabled ? 'ON' : 'OFF'}`;
+    musicBtn.setAttribute('aria-pressed', String(game.sound.musicEnabled));
+    musicTitle.textContent = `♫   ${game.sound.trackTitle(game.level)}`;
+    musicTitle.classList.toggle('hidden', !game.sound.enabled || !game.sound.musicEnabled || overlay.dataset.mode === 'start');
     volumeSlider.value = String(percent);
     volumeSlider.setAttribute('aria-valuetext', `${percent} percent`);
     volumeValue.textContent = `${percent}%`;
   }
   primary.addEventListener('click', () => { game.sound.unlock(); game.sound.menu(); primaryAction(); });
   secondary.addEventListener('click', () => { game.sound.unlock(); game.sound.menu(); secondaryAction(); });
+  homeBtn.addEventListener('click', () => {
+    confirmExit('MAIN MENU', () => game.returnToTitle());
+  });
+
+  function confirmExit(label, action) {
+    // A single stray tap should never cost an earned delivery or a long attempt.
+    const mode = overlay.dataset.mode;
+    if (DEV_MENU || !['pause', 'levelComplete'].includes(mode) || (!game.score && game.elapsed < 15)) {
+      action();
+      return;
+    }
+    showOverlay('confirm');
+    title.textContent = 'Leave this run?';
+    describe('Your current run will end.', 'Saved best times and unlocked levels will stay.');
+    primary.textContent = 'GO BACK';
+    primaryAction = () => showOverlay(mode);
+    secondary.classList.remove('hidden');
+    secondary.textContent = label;
+    secondaryAction = action;
+  }
 
   function renderLevelSelect() {
     if (!game.canSelectLevels()) {
@@ -58,8 +98,7 @@ export function createGameUI(game) {
       button.addEventListener('click', () => {
         game.sound.unlock();
         game.sound.menu();
-        closeOverlay();
-        game.startLevel(level.number);
+        confirmExit(`START LEVEL ${level.number}`, () => { closeOverlay(); game.startLevel(level.number); });
       });
       grid.append(button);
     }
@@ -81,6 +120,11 @@ export function createGameUI(game) {
   function showOverlay(mode) {
     overlay.dataset.mode = mode;
     overlay.dataset.dev = String(DEV_MENU);
+    overlay.dataset.help = 'false';
+    panel.scrollTop = 0;
+    homeBtn.classList.add('hidden');
+    installHelp.classList.add('hidden');
+    installBtn.setAttribute('aria-expanded', 'false');
     title.removeAttribute('aria-label');
     if (!overlay.classList.contains('open')) restoreFocus = document.activeElement;
     overlay.classList.add('open');
@@ -98,7 +142,9 @@ export function createGameUI(game) {
       title.textContent = DEV_MENU ? 'DEV MENU — Level access' : 'Village Water Run';
       title.setAttribute('aria-label', DEV_MENU ? 'Dev Menu — Karambe Village Water Run' : 'Karambe Village Water Run');
       const canSelect = renderLevelSelect();
-      subtitle.textContent = DEV_MENU ? 'Development access: choose any level. Progress and best times are not saved.' : canSelect ? 'Choose a level or race the complete three-level run.' : 'Complete the three-level run to unlock Level Select.';
+      if (DEV_MENU) describe('Choose any level.', 'Progress and best times are not saved.');
+      else if (canSelect) describe('Run all three levels or pick one below.', game.bestTotal ? `Best full run  ·  ${formatTime(game.bestTotal)}` : '');
+      else describe('Carry three cans home per level.', 'Finish all three levels to unlock Level Select.');
       primary.textContent = 'START FULL RUN';
       primaryAction = () => { closeOverlay(); game.start(); };
       secondary.classList.remove('hidden');
@@ -110,25 +156,32 @@ export function createGameUI(game) {
         const expanded = !body.classList.contains('hidden');
         secondary.textContent = expanded ? 'HIDE HELP' : 'HOW TO PLAY';
         secondary.setAttribute('aria-expanded', String(expanded));
+        overlay.dataset.help = String(expanded);
+        panel.scrollTop = 0;
       };
-      if (location.protocol !== 'file:') downloadBtn.classList.remove('hidden');
-      installBtn.classList.remove('hidden');
+      if (location.protocol !== 'file:') {
+        downloadBtn.classList.remove('hidden');
+        installBtn.classList.remove('hidden');
+      }
     } else if (mode === 'pause') {
       title.textContent = `Paused — Level ${game.level}`;
-      subtitle.textContent = `Stopwatch paused at ${formatTime(game.elapsed)}.`;
+      describe(`${formatTime(game.elapsed)}   ·   ${game.levelCans} of 3 delivered`, game.can.held
+        ? (game.can.full ? 'Bring the water back to the village tank.' : 'Take the empty can down to the spring.')
+        : 'Stand by your can and tap CAN to pick it up.');
       renderLevelSelect();
       primary.textContent = 'RESUME';
       primaryAction = () => { closeOverlay(); game.resume(); };
       secondary.classList.remove('hidden');
       secondary.textContent = game.runMode === 'single' ? `RESTART LEVEL ${game.level}` : 'RESTART FULL RUN';
-      secondaryAction = () => {
+      homeBtn.classList.remove('hidden');
+      secondaryAction = () => confirmExit(secondary.textContent, () => {
         closeOverlay();
         if (game.runMode === 'single') game.startLevel(game.level); else game.start();
-      };
+      });
     } else if (mode === 'singleComplete') {
       const result = game.levelResults[game.level - 1];
       title.textContent = `Level ${game.level} Clear`;
-      subtitle.textContent = `Three cans delivered in ${formatTime(result.time)}.`;
+      describe(`Three cans delivered in ${formatTime(result.time)}`, recordNote(result));
       renderStats([['Level time', formatTime(result.time)], ['Can 1', formatTime(result.splits[0])], ['Can 2', formatTime(result.splits[1])], ['Can 3', formatTime(result.splits[2])], ['Retries', String(result.retries)], ['Best', formatTime(game.bestTimes[game.level - 1])]]);
       statsBox.classList.remove('hidden');
       renderLevelSelect();
@@ -141,31 +194,49 @@ export function createGameUI(game) {
       const next = LEVELS[game.level];
       const result = game.levelResults[game.level - 1];
       title.textContent = `Level ${game.level} Clear`;
-      subtitle.textContent = `Three cans delivered in ${formatTime(result.time)}.`;
+      describe(`Three cans delivered in ${formatTime(result.time)}`, recordNote(result) ||
+        (next.snakes ? 'Jump onto snakes or crush them with a full can.' : 'Face the rocks and hold CAN to block them.'));
       renderStats([['Level time', formatTime(result.time)], ['Can 1', formatTime(result.splits[0])], ['Can 2', formatTime(result.splits[1])], ['Can 3', formatTime(result.splits[2])], ['Retries', String(result.retries)], ['Best', formatTime(game.bestTimes[game.level - 1])], ['Next', `${game.level + 1}: ${next.name}`]]);
       statsBox.classList.remove('hidden');
       primary.textContent = `START LEVEL ${game.level + 1}`;
       primaryAction = () => { closeOverlay(); game.advanceLevel(); };
       secondary.classList.remove('hidden');
       secondary.textContent = 'RESTART FULL RUN';
-      secondaryAction = () => { closeOverlay(); game.start(); };
+      secondaryAction = () => confirmExit('RESTART FULL RUN', () => { closeOverlay(); game.start(); });
     } else if (mode === 'over') {
       const l1 = game.levelResults[0];
       const l2 = game.levelResults[1];
       const l3 = game.levelResults[2];
       title.textContent = 'Water Run Complete';
-      subtitle.textContent = `Nine cans delivered in ${formatTime(game.totalTime)}.`;
-      renderStats([['Level 1', formatTime(l1?.time)], ['Level 2', formatTime(l2?.time)], ['Level 3', formatTime(l3?.time)], ['Total time', formatTime(game.totalTime)], ['Total retries', String(game.stats.retries)], ['Rocks blocked', String(game.stats.rocks)], ['Snakes squashed', String(game.stats.snakes)], ['Best total', formatTime(game.bestTotal)]]);
+      describe(`Nine cans delivered in ${formatTime(game.totalTime)}`,
+        game.unlockedThisRun && !DEV_MENU ? game.unlockSaved
+          ? 'Level Select unlocked! Play any level from the main menu.'
+          : 'Level Select unlocked for this session. Your browser blocked saving.' :
+        game.newBestTotal && !DEV_MENU ? 'New best full run!' : '');
+      renderStats([
+        ['Best full run', formatTime(game.bestTotal)],
+        ['Water Run', formatTime(l1?.time)],
+        ['Rocks', formatTime(l2?.time)],
+        ['Rocks + Snakes', formatTime(l3?.time)],
+        ['Retries', String(game.stats.retries)],
+        ['Rocks blocked', String(game.stats.rocks)],
+        ['Snakes squashed', String(game.stats.snakes)]
+      ]);
       statsBox.classList.remove('hidden');
       renderLevelSelect();
       primary.textContent = 'RUN ALL LEVELS AGAIN';
       primaryAction = () => { closeOverlay(); game.start(); };
       secondary.classList.remove('hidden');
-      secondary.textContent = 'HOW TO PLAY';
-      secondaryAction = () => showOverlay('start');
+      secondary.textContent = 'MAIN MENU';
+      secondaryAction = () => game.returnToTitle();
     }
     renderSoundSettings();
-    requestAnimationFrame(() => primary.focus({ preventScroll: true }));
+    primary.focus({ preventScroll: true });
+  }
+
+  function recordNote(result) {
+    if (!result.previous || result.previous <= result.time || DEV_MENU) return '';
+    return `New best! You saved ${formatTime(result.previous - result.time)}.`;
   }
 
   function closeOverlay() {
@@ -178,6 +249,13 @@ export function createGameUI(game) {
   }
 
   overlay.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.repeat) {
+      event.preventDefault();
+      if (overlay.dataset.help === 'true') secondary.click();
+      else if (!installHelp.classList.contains('hidden')) installBtn.click();
+      else if (['pause', 'confirm'].includes(overlay.dataset.mode)) primary.click();
+      return;
+    }
     if (event.key !== 'Tab') return;
     const focusable = [...overlay.querySelectorAll('button, input, a[href]')].filter(element => !element.disabled && !element.closest('.hidden') && element.offsetParent !== null);
     if (!focusable.length) return;
@@ -192,6 +270,10 @@ export function createGameUI(game) {
     if (game.sound.enabled) game.sound.unlock();
     renderSoundSettings();
   });
+  musicBtn.addEventListener('click', () => {
+    game.sound.setMusicEnabled(!game.sound.musicEnabled);
+    renderSoundSettings();
+  });
   volumeSlider.addEventListener('input', () => {
     game.sound.setVolume(Number(volumeSlider.value) / 100);
     renderSoundSettings();
@@ -203,7 +285,9 @@ export function createGameUI(game) {
   });
 
   installBtn.addEventListener('click', () => {
-    subtitle.textContent = 'Chrome menu ⋮ → Add to Home screen. Download Offline Game below is the no-connection copy.';
+    const expanded = !installHelp.classList.toggle('hidden');
+    installBtn.setAttribute('aria-expanded', String(expanded));
+    if (expanded) installHelp.scrollIntoView({ block: 'nearest' });
   });
   if (location.protocol === 'file:') offlineStatus.classList.remove('hidden');
 

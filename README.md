@@ -11,16 +11,29 @@ then bring the heavy can home by the long route. Deliver three cans per level.
 Rocks join in Level 2; snakes join in Level 3. Hits cost the current attempt and
 time, never banked deliveries.
 
-Use **Download Offline Game** on the opening screen, then open
+Use **Save offline** on the opening screen, then open
 `Karambe-Village-Water-Run.html` with Chrome. The complete game, SFHS touch
-runtime, custom poster artwork, effects and the full Karambe Village soundtrack
-are contained in that one file. Android Chrome is the primary acceptance device;
-automated Chromium results are engineering evidence only.
+runtime, artwork, effects and all three original tracks are in that file.
+**Home screen** explains how to add a shortcut. The downloaded HTML is the
+copy that works without a connection.
 
-Hold LEFT/RIGHT to move into ladders. Tap CAN to place or retrieve it; hold CAN
-at water to fill, at home to pour, or facing a rock to block. A full can cannot
-jump: place it ahead, jump, and retrieve it. Place a full can onto a snake to
-crush it. Keyboard: arrows or A/D to move, Up/W to jump, C/Space for CAN, Esc menu.
+## Music
+
+Each route has a different score, from **Spring Path** through **Stone Steps**
+to **The Last Ascent**. A missed jump leaves the music running. Open the menu
+to adjust volume, turn off music while keeping effects, or mute everything.
+Resuming continues the music where it stopped.
+
+## Playing
+
+Hold LEFT or RIGHT to move into a ladder. Follow the arrow to the spring.
+Hold CAN to fill up, then go left and follow the long route home. Hold CAN by
+the tank to pour. Face an approaching rock and hold CAN to block it.
+
+Tap CAN to set it down or pick it up. To jump with a full load, put it down
+first. Drop a full can on a snake or jump onto the snake with an empty can.
+On a keyboard, use the arrows or A/D to move, Up or W to jump, C or Space for
+CAN and Escape to pause or resume.
 
 Sound preference and best times persist when browser storage is available.
 Private browsing or file-origin storage policies may limit persistence;

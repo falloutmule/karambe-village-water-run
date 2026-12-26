@@ -1,7 +1,15 @@
 import { FIXED_STEP } from './game.js';
 
 export function startGameLoop(game) {
+  // Coalesce resize/asset invalidations. Only play owns a continuous loop.
+  let pending = false;
+  game.requestFrame = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(frame);
+  };
   const frame = (now) => {
+    pending = false;
     const wallDt = Math.max(0, (now - game.last) / 1000 || 0);
     const dt = Math.min(.05, wallDt);
     game.last = now;
@@ -21,7 +29,7 @@ export function startGameLoop(game) {
     }
     game.sound.tick(dt, { playing: game.state === 'playing', level: game.level });
     game.render();
-    requestAnimationFrame(frame);
+    if (game.state === 'playing') game.requestFrame();
   };
-  requestAnimationFrame(frame);
+  game.requestFrame();
 }

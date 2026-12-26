@@ -17,6 +17,8 @@ if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 60000) throw Error('-
 const proofDir = 'test-results/pages-live';
 fs.mkdirSync(proofDir, { recursive: true });
 const expected = fs.readFileSync('index.html');
+const manifest = JSON.parse(fs.readFileSync('src/build-manifest.json','utf8'));
+const tracks = manifest.soundtrack.tracks;
 const expectedSha256 = crypto.createHash('sha256').update(expected).digest('hex');
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -66,19 +68,32 @@ try {
   assert.equal(await page.locator('.level-pick').count(), 0);
   assert.equal(await page.locator('#levelSelectBox').isVisible(), false);
   const initialCheck = await page.evaluate(() => CR.runFullSelfCheck());
+  assert.equal(initialCheck.buildId, manifest.buildId, 'the browser also loaded the deployed build');
   assert.ok(!await page.evaluate(() => CR.dev || CR.game), 'production URL does not expose mutable debug state');
   assert.ok(initialCheck.pass, 'initial live self-check passes');
 
-  await page.locator('#primaryBtn').click();
-  await page.waitForFunction(() => {
-    const song = document.getElementById('soundtrack');
-    return song && !song.paused && song.currentTime > 0 && song.readyState >= 2;
-  });
-  const soundtrack = await page.evaluate(() => {
-    const song = document.getElementById('soundtrack');
-    return { embedded: song.currentSrc.startsWith('data:audio/mpeg;base64,'), duration: song.duration, loop: song.loop, error: song.error?.code ?? null };
-  });
-  assert.ok(soundtrack.embedded && soundtrack.loop && soundtrack.error === null && Math.abs(soundtrack.duration - 276.36) < .15, 'full embedded Karambe Village song plays live');
+  const soundtrack = [];
+  async function checkTrack(track) {
+    await page.waitForFunction(duration => {
+      const song = document.getElementById('soundtrack');
+      return !song.paused && song.currentTime > 0 && song.readyState >= 2 && Math.abs(song.duration - duration) < .15;
+    }, track.durationSeconds);
+    const playback = await page.locator('#soundtrack').evaluate(async song => {
+      const embedded = song.currentSrc.startsWith('data:audio/mpeg;base64,');
+      const raw = embedded ? atob(song.currentSrc.split(',')[1]) : '';
+      const bytes = new Uint8Array(raw.length);
+      for(let i=0; i<raw.length; i++) bytes[i]=raw.charCodeAt(i);
+      const digest = await crypto.subtle.digest('SHA-256',bytes);
+      const sha256 = Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('');
+      return { embedded, duration:song.duration, loop:song.loop, error:song.error?.code ?? null, sha256 };
+    });
+    assert.ok(playback.embedded && playback.loop && playback.error === null, track.title+' plays live');
+    assert.equal(playback.sha256, track.sha256, 'correct live track for level '+track.level);
+    soundtrack.push({title:track.title, ...playback});
+  }
+  assert.equal(await page.locator('#soundtrack').getAttribute('src'), null, 'live music waits for play');
+  await page.locator('#primaryBtn').tap();
+  await checkTrack(tracks[0]);
   await page.waitForTimeout(200);
   await page.evaluate(() => {
     window.__liveTouchDefaults = [];
@@ -112,6 +127,19 @@ try {
   assert.equal(await page.locator('.level-pick').count(), 3);
   assert.equal(await page.locator('#levelSelectBox').isVisible(), true);
   assert.equal((await page.locator('.level-select-title').textContent())?.trim(), 'DEV MENU — LEVEL ACCESS');
+  for (const track of tracks.slice(1)) {
+    await page.locator('.level-pick').nth(track.level-1).tap();
+    await checkTrack(track);
+    await page.screenshot({path:`${proofDir}/level-${track.level}.png`});
+    await page.locator('#menuBtn').tap();
+    assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused));
+    assert.ok((await page.locator('#musicTitle').textContent()).includes(track.title));
+  }
+  await page.locator('#musicBtn').tap();
+  await page.locator('#primaryBtn').tap();
+  await page.waitForTimeout(300);
+  assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused), 'music-off mode works live');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('karambe-water-run-full-clear')), null);
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
 
@@ -127,6 +155,7 @@ try {
     liveMultitouchAndCancel: true,
     trustedTouchDefaultsCanceled: true,
     publicDevMenuIsolated: true,
+    musicSwitchVerified: true,
     soundtrack,
     artwork,
     errors,

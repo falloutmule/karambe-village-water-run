@@ -30,15 +30,33 @@ export const BRIDGE_X2 = 315;
 export const BOTTOM_PLATFORM = 5;
 export const UPPER_BYPASS = 3;
 export const LOWER_BYPASS = 4;
+const LADDER_REACH = 3;
+const SHORTCUT = { x:75, to:2, dir:-1 };
+const BYPASS = { x:25, to:UPPER_BYPASS, dir:-1 };
+
+// Jumping past the shortcut changes the next reachable ladder. Use the
+// same entrance window for the actual climb and the route marker.
+export function springLadder(x, fullLoad) {
+  return fullLoad || x < SHORTCUT.x - LADDER_REACH ? BYPASS : SHORTCUT;
+}
+
+// The short terrace feeds a dedicated rock chute, leaving a safe pocket
+// at the top ladder. Rocks never cross onto the uphill full-can route.
+const ROCK_EXITS = [
+  { exitX: ROCK_TOP_EXIT_X, platform: 1, x: ROCK_TOP_EXIT_X },
+  { exitX: 75, platform: 2, x: 75 },
+  { exitX: 420, platform: BOTTOM_PLATFORM, x: 420 }
+];
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const approach = (value, target, amount) => value < target ? Math.min(value + amount, target) : Math.max(value - amount, target);
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const formatTime = (seconds) => {
-    const safe = Math.max(0, Number(seconds) || 0);
-    const mins = Math.floor(safe / 60);
-    const secs = Math.floor(safe % 60);
-    const centis = Math.floor((safe - Math.floor(safe)) * 100);
+    // Drop sub-centisecond fractions without losing a centisecond to fixed-step drift.
+    const ticks = Number.isFinite(seconds) ? Math.floor(Math.max(0, seconds) * 100 + 1e-6) : 0;
+    const mins = Math.floor(ticks / 6000);
+    const secs = Math.floor(ticks / 100) % 60;
+    const centis = ticks % 100;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
   };
 
@@ -87,10 +105,13 @@ export class Game {
 
     resize() {
       this.renderer?.resize();
+      this.requestFrame?.();
     }
 
-    reset() {
-      this.level = 1;
+    reset(level = 1) {
+      this.level = level;
+      this.unlockedThisRun = false;
+      this.newBestTotal = false;
       this.score = 0;
       this.levelResults = [];
       this.totalTime = 0;
@@ -106,12 +127,10 @@ export class Game {
       this.canSplits = [];
       this.levelRetries = 0;
       this.tripProgress = 0;
-      this.respawning = false;
-      this.respawnTimer = 0;
       this.particles = [];
-      this.scoreFlash = 0;
       this.accum = 0;
-      this.resetCurrentCan(false, `LEVEL ${this.level} — ${this.levelConfig().name}`);
+      this.resetCurrentCan();
+      this.onStatus(`Level ${this.level}. ${this.levelConfig().name}. Carry three cans home.`);
     }
 
     resetCurrentCan(fromHit = false, message = '') {
@@ -127,14 +146,11 @@ export class Game {
         grounded: true,
         facing: 1,
         climbing: null,
-        stun: 0,
-        invuln: 0,
         blocking: false,
         fullCanWarning: 0,
         bridgeWarning: 0,
         fallDrop: false,
         step: 0,
-        dead: false,
         jumpBuffer: 0,
         coyote: .1,
         connectorLock: null
@@ -146,8 +162,6 @@ export class Game {
       this.input.left = false;
       this.input.right = false;
       this.tripProgress = 0;
-      this.respawning = false;
-      this.respawnTimer = 0;
       this.message = message || (fromHit ? `TRY AGAIN — CAN ${this.levelCans + 1} OF ${CANS_PER_LEVEL}` : '');
       this.messageTimer = this.message ? 1.25 : 0;
       this.setScoreText();
@@ -160,7 +174,7 @@ export class Game {
         { platform: LOWER_BYPASS, x: 235, startX: 235, min: 165, max: 305, dir: -1, startDir: -1, speed: 25, squashed: false, respawn: 0, respawnDelay: 5.4, cooldown: 0, phase: 1.8 }
       ];
       this.rocks = [];
-      this.chimp = { phase: 'idle', timer: ROCK_PATTERN[0].delay, patternIndex: 0, targetX: ROCK_PATTERN[0].target, blink: 0 };
+      this.chimp = { phase: 'idle', timer: ROCK_PATTERN[0].delay, patternIndex: 0, targetX: ROCK_PATTERN[0].target };
     }
 
     levelConfig() {
@@ -175,12 +189,18 @@ export class Game {
       return this.levelConfig().snakes;
     }
 
+    enterPlay(restartMusic) {
+      this.state = 'playing';
+      this.last = performance.now();
+      this.accum = 0;
+      this.sound.startMusic(this.level, restartMusic);
+      this.requestFrame?.();
+    }
+
     start() {
       this.runMode = 'full';
       this.reset();
-      this.state = 'playing';
-      this.last = performance.now();
-      this.sound.startMusic(true);
+      this.enterPlay(true);
     }
 
     canSelectLevels() {
@@ -188,28 +208,18 @@ export class Game {
     }
 
     startLevel(levelNumber) {
-      if (!this.canSelectLevels()) return false;
-      const selected = clamp(Math.round(levelNumber), 1, LEVELS.length);
+      if (!this.canSelectLevels() || !Number.isInteger(levelNumber) || !LEVELS[levelNumber - 1]) return false;
       this.runMode = 'single';
-      this.level = selected;
-      this.score = 0;
-      this.levelResults = [];
-      this.totalTime = 0;
-      this.stats = { rocks: 0, snakes: 0, falls: 0, hits: 0, deliveries: 0, retries: 0 };
-      this.resetLevel();
-      this.state = 'playing';
-      this.last = performance.now();
-      this.sound.startMusic(true);
+      this.reset(levelNumber);
+      this.enterPlay(true);
       return true;
     }
 
     advanceLevel() {
-      if (this.level >= LEVELS.length) return;
+      if (this.state !== 'between' || this.runMode !== 'full' || this.level >= LEVELS.length) return;
       this.level++;
       this.resetLevel();
-      this.state = 'playing';
-      this.last = performance.now();
-      this.sound.startMusic();
+      this.enterPlay(true);
     }
 
     pause() {
@@ -225,12 +235,13 @@ export class Game {
     }
 
     resume() {
-      if (this.state === 'paused') {
-        this.state = 'playing';
-        this.last = performance.now();
-        this.accum = 0;
-        this.sound.startMusic();
-      }
+      if (this.state === 'paused') this.enterPlay(false);
+    }
+
+    returnToTitle() {
+      if (this.state !== 'paused' && this.state !== 'over') return;
+      this.state = 'ready';
+      this.showOverlay('start');
     }
 
     completeLevel() {
@@ -245,20 +256,33 @@ export class Game {
       this.canPress = null;
       this.sound.clear();
       this.onStatus(`LEVEL ${this.level} COMPLETE`);
-      setTimeout(() => this.finishLevel(), 420);
+      const attempt = this.attemptVersion;
+      setTimeout(() => {
+        if (this.state === 'clearing' && this.attemptVersion === attempt) this.finishLevel();
+      }, 420);
     }
 
     finishLevel() {
+      if (this.state !== 'clearing') return;
+      // A slower run in an older tab must not overwrite a newer record.
+      const saved = this.records.load();
+      saved.bestTimes.forEach((best, i) => {
+        if (best > 0 && (!this.bestTimes[i] || best < this.bestTimes[i])) this.bestTimes[i] = best;
+      });
+      if (saved.bestTotal > 0 && (!this.bestTotal || saved.bestTotal < this.bestTotal)) this.bestTotal = saved.bestTotal;
+      if (saved.fullRunUnlocked) this.fullRunUnlocked = true;
       const time = this.levelFinishTime || this.elapsed;
+      const index = this.level - 1;
+      const previous = this.bestTimes[index];
       const result = {
         level: this.level,
         time,
+        previous,
         splits: this.canSplits.slice(0, CANS_PER_LEVEL),
         retries: this.levelRetries
       };
       this.levelResults[this.level - 1] = result;
-      const index = this.level - 1;
-      if (!this.bestTimes[index] || time < this.bestTimes[index]) {
+      if (!previous || time < previous) {
         this.bestTimes[index] = time;
         this.records.saveBestTimes(this.bestTimes);
       }
@@ -273,14 +297,16 @@ export class Game {
       } else {
         this.state = 'over';
         this.totalTime = this.levelResults.reduce((sum, item) => sum + (item?.time || 0), 0);
-        if (!this.bestTotal || this.totalTime < this.bestTotal) {
+        this.newBestTotal = !this.bestTotal || this.totalTime < this.bestTotal;
+        if (this.newBestTotal) {
           this.bestTotal = this.totalTime;
           this.records.saveBestTotal(this.bestTotal);
         }
         const completedSequentialRun = LEVELS.every((level, index) => this.levelResults[index]?.level === level.number);
         if (completedSequentialRun && !this.fullRunUnlocked) {
           this.fullRunUnlocked = true;
-          this.records.saveFullRunUnlocked();
+          this.unlockedThisRun = true;
+          this.unlockSaved = this.records.saveFullRunUnlocked();
         }
         this.showOverlay('over');
         this.onStatus('WATER RUN COMPLETE');
@@ -294,36 +320,27 @@ export class Game {
     }
 
     bridgeIsOpenAt(x) {
-      return this.bridge.state === 'collapsed' && x > BRIDGE_X1 && x < BRIDGE_X2;
+      return (this.bridge.state === 'collapsed' || this.bridge.state === 'rebuilding')
+        && x > BRIDGE_X1 && x < BRIDGE_X2;
     }
 
     update(dt) {
       const attempt = this.attemptVersion;
       this.elapsed += dt;
       this.updateMessage(dt);
-      if (this.respawning) {
-        this.respawnTimer -= dt;
-        this.updateParticles(dt);
-        if (this.respawnTimer <= 0) {
-          this.resetCurrentCan(true, `TRY AGAIN — CAN ${this.levelCans + 1} OF ${CANS_PER_LEVEL}`);
-        }
-        return;
-      }
       if (this.hasRocks()) this.updateChimp(dt);
-      else this.chimp.blink += dt;
       this.updateBridge(dt);
       if (attempt !== this.attemptVersion) return;
       if (this.hasSnakes()) this.updateSnakes(dt);
       this.updatePlayer(dt);
-      if (this.respawning || attempt !== this.attemptVersion) return;
+      if (attempt !== this.attemptVersion) return;
       this.updateCanAction(dt);
       this.updateLooseCan(dt);
-      if (this.respawning || attempt !== this.attemptVersion) return;
+      if (attempt !== this.attemptVersion) return;
       if (this.hasRocks()) this.updateRocks(dt);
-      if (this.respawning || attempt !== this.attemptVersion) return;
+      if (attempt !== this.attemptVersion) return;
       this.updateProgress();
       this.updateParticles(dt);
-      this.scoreFlash = Math.max(0, this.scoreFlash - dt);
     }
 
     updateMessage(dt) {
@@ -370,7 +387,6 @@ export class Game {
 
     updateChimp(dt) {
       const c = this.chimp;
-      c.blink += dt;
       c.timer -= dt;
       const pattern = ROCK_PATTERN[c.patternIndex % ROCK_PATTERN.length];
       if (c.phase === 'idle' && c.timer <= 0) {
@@ -484,8 +500,6 @@ export class Game {
       const attempt = this.attemptVersion;
       const p = this.player;
       p.prevY = p.y;
-      p.invuln = Math.max(0, p.invuln - dt);
-      p.stun = Math.max(0, p.stun - dt);
       p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
       if (p.grounded) p.coyote = .1;
       else p.coyote = Math.max(0, p.coyote - dt);
@@ -513,9 +527,9 @@ export class Game {
 
       const move = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
       const working = this.isWorkingCan();
-      if (move && p.stun <= 0 && !working) p.facing = move;
+      if (move && !working) p.facing = move;
       const speed = this.can.held && this.can.full ? 152 : 200;
-      const target = p.stun > 0 || working ? 0 : move * speed;
+      const target = working ? 0 : move * speed;
       p.vx = approach(p.vx, target, (p.grounded ? 1240 : 600) * dt);
       if (!move && p.grounded) p.vx = approach(p.vx, 0, 1520 * dt);
       const oldX = p.x;
@@ -526,23 +540,26 @@ export class Game {
 
       const pf = this.platforms[p.platform];
       p.x = clamp(p.x, pf.x1, pf.x2);
-      if (p.connectorLock && Math.abs(p.x - p.connectorLock.x) > 18) p.connectorLock = null;
+      if (p.connectorLock && (!move || Math.abs(p.x - p.connectorLock.x) > 18)) p.connectorLock = null;
       this.blockFullCanAtBridge(oldX);
 
-      if (p.grounded && p.stun <= 0 && !working) this.tryConnector(move);
+      if (p.grounded && !working) this.tryConnector(move);
       if (p.climbing) {
         this.syncHeldCan();
         return;
       }
 
-      if (p.jumpBuffer > 0 && !(this.can.held && this.can.full) && p.coyote > 0 && p.stun <= 0 && !working) {
+      if (p.jumpBuffer > 0 && !(this.can.held && this.can.full) && p.coyote > 0 && !working) {
         p.jumpBuffer = 0;
         p.coyote = 0;
+        p.fallDrop = false;
         p.grounded = false;
         p.vy = -355;
         this.sound.jump();
       }
 
+      const hasGround = p.platform !== 2 || !this.bridgeIsOpenAt(p.x);
+      if (!hasGround) p.grounded = false;
       if (!p.grounded) {
         p.vy += 890 * dt;
         p.y += p.vy * dt;
@@ -550,12 +567,13 @@ export class Game {
         p.y = this.surfaceY(p.platform, p.x);
       }
 
-      let hasGround = true;
-      if (p.platform === 2 && this.bridgeIsOpenAt(p.x)) hasGround = false;
       if (p.platform === 2 && p.x > BRIDGE_X1 && p.x < BRIDGE_X2 && p.grounded) this.triggerBridge();
 
       const surf = this.surfaceY(p.platform, p.x);
-      if (!p.grounded && hasGround && p.vy >= 0 && p.y >= surf) {
+      // Coyote jumps can still save a step off the lip. Once below the
+      // boards, neither the far bank nor a rebuild can snap the runner up.
+      if (!hasGround && p.vy >= 0 && p.y > surf + 6) p.fallDrop = true;
+      if (!p.grounded && !p.fallDrop && hasGround && p.vy >= 0 && p.y >= surf) {
         p.y = surf;
         p.vy = 0;
         p.grounded = true;
@@ -563,14 +581,14 @@ export class Game {
         this.sound.land();
       }
 
-      if (p.platform === 2 && !p.grounded && this.bridgeIsOpenAt(p.x) && p.y >= surf + 38) {
+      if (p.fallDrop && p.y >= surf + 38) {
         this.stats.falls++;
         this.failCurrentCan('WALKWAY FALL!');
         return;
       }
 
       if (this.hasSnakes()) this.checkSnakeCollisions();
-      if (this.respawning || attempt !== this.attemptVersion) return;
+      if (attempt !== this.attemptVersion) return;
       this.syncHeldCan();
     }
 
@@ -615,15 +633,22 @@ export class Game {
       let x = p.x;
       if (p.platform === 0 && move > 0 && p.x >= 417) { to = 1; x = 420; }
       else if (p.platform === 1 && move > 0 && p.x >= 417) { to = 0; x = 420; }
-      else if (p.platform === 1 && move < 0 && p.x <= 28) { to = UPPER_BYPASS; x = 25; }
-      else if (p.platform === 1 && move < 0 && p.x <= 78 && !fullLoad) { to = 2; x = 75; }
+      else if (p.platform === 1 && move < 0) {
+        const ladder = springLadder(p.x, fullLoad);
+        if (p.x <= ladder.x + LADDER_REACH) { to = ladder.to; x = ladder.x; }
+      }
       else if (p.platform === 2 && move < 0 && p.x <= 78) { to = 1; x = 75; }
       else if (p.platform === 2 && move > 0 && p.x >= 417) { to = BOTTOM_PLATFORM; x = 420; }
       else if (p.platform === UPPER_BYPASS && move < 0 && p.x <= 28) { to = 1; x = 25; }
       else if (p.platform === UPPER_BYPASS && move > 0 && p.x >= 382) { to = LOWER_BYPASS; x = 385; }
       else if (p.platform === LOWER_BYPASS && move < 0 && p.x <= 38) { to = BOTTOM_PLATFORM; x = 35; }
       else if (p.platform === LOWER_BYPASS && move > 0 && p.x >= 382) { to = UPPER_BYPASS; x = 385; }
-      else if (p.platform === BOTTOM_PLATFORM && move < 0 && p.x <= 38) { to = LOWER_BYPASS; x = 35; }
+      else if (p.platform === BOTTOM_PLATFORM && move < 0 && p.x <= 38) {
+        // A first-time player holding LEFT must be able to stop and fill,
+        // even if they didn't press CAN during the approach to the spring.
+        if (this.can.held && !this.can.full) { p.vx = 0; return; }
+        to = LOWER_BYPASS; x = 35;
+      }
       else if (p.platform === BOTTOM_PLATFORM && move > 0 && p.x >= 417) {
         if (fullLoad) { this.warnLongRoute(); return; }
         to = 2; x = 420;
@@ -646,10 +671,10 @@ export class Game {
     }
 
     jump() {
-      if (this.state !== 'playing' || this.respawning) return;
+      if (this.state !== 'playing') return;
       this.sound.unlock();
       const p = this.player;
-      if (p.climbing || p.stun > 0) return;
+      if (p.climbing) return;
       if (this.can.held && this.can.full) {
         if (p.grounded) {
           p.fullCanWarning = 1.5;
@@ -693,7 +718,7 @@ export class Game {
     checkSnakeCollisions() {
       if (!this.hasSnakes()) return;
       const p = this.player;
-      if (p.invuln > 0 || p.climbing) return;
+      if (p.climbing) return;
       for (const s of this.snakes) {
         if (s.squashed || s.cooldown > 0 || s.platform !== p.platform) continue;
         const sy = this.surfaceY(s.platform, s.x);
@@ -708,7 +733,7 @@ export class Game {
         }
         if (p.grounded && dx < 20) {
           s.cooldown = 1.1;
-          this.hitPlayer(s.x < p.x ? 1 : -1, 'SNAKE!');
+          this.failCurrentCan('SNAKE!');
           return;
         }
       }
@@ -761,16 +786,15 @@ export class Game {
           press.worked = true;
           this.can.fill = clamp(this.can.fill + dt / 1.15, 0, 1);
           const tick = Math.floor(this.can.fill * 8);
-          if (tick > press.ticks) { press.ticks = tick; this.sound.fillTick(); }
+          if (tick > press.ticks) { press.ticks = tick; this.sound.fillTick(tick); }
           if (this.can.fill >= 1 && press.completedContext !== 'fill') {
             this.can.full = true;
             press.consumed = true;
             press.completedContext = 'fill';
             this.can.fill = 0;
             this.sound.filled();
-            this.message = 'FULL CAN — TAKE THE LONG PATH LEFT';
-            this.onStatus(this.message);
-            this.messageTimer = 2.4;
+            this.onStatus('FULL CAN — TAKE THE LONG PATH LEFT');
+            this.messageTimer = 0;
           }
         }
       } else if (press.context === 'pour') {
@@ -795,12 +819,18 @@ export class Game {
       }
     }
 
+    canPickUp() {
+      const p = this.player;
+      return !this.can.held && p.grounded && !p.climbing
+        && this.can.platform === p.platform && Math.abs(this.can.x - p.x) < 39;
+    }
+
     tapCan() {
       const p = this.player;
-      if (p.climbing || p.stun > 0) return;
+      if (p.climbing) return;
       if (this.can.held) {
         this.forceDropCan();
-      } else if (this.can.platform === p.platform && Math.abs(this.can.x - p.x) < 39 && p.grounded) {
+      } else if (this.canPickUp()) {
         this.can.held = true;
         this.can.x = p.x;
         this.can.platform = p.platform;
@@ -855,12 +885,12 @@ export class Game {
         if (c.x >= pf.x2 - 9) { c.x = pf.x2 - 9; c.vx = 0; }
       }
       if (c.platform === 2 && c.x > BRIDGE_X1 && c.x < BRIDGE_X2) {
-        if (c.full && this.bridge.state !== 'collapsed') {
+        if (c.full && !this.bridgeIsOpenAt(c.x)) {
           this.message = 'THE FULL CAN BROKE THROUGH THE WALKWAY';
           this.messageTimer = 1.4;
           this.collapseBridge();
-          if (this.respawning || attempt !== this.attemptVersion) return;
-        } else if (this.bridge.state === 'collapsed') {
+          if (attempt !== this.attemptVersion) return;
+        } else if (this.bridgeIsOpenAt(c.x)) {
           c.platform = UPPER_BYPASS;
           c.x = clamp(c.x, this.platforms[UPPER_BYPASS].x1 + 9, this.platforms[UPPER_BYPASS].x2 - 9);
           c.vx *= .35;
@@ -875,7 +905,6 @@ export class Game {
       this.levelCans++;
       this.score++;
       this.stats.deliveries = this.score;
-      this.scoreFlash = .7;
       this.setScoreText();
       this.sound.pour();
       this.sound.score();
@@ -888,25 +917,11 @@ export class Game {
         return;
       }
       this.canStartElapsed = this.elapsed;
-      this.cancelControlTouches?.('can-delivered');
       this.resetCurrentCan(false, `CAN ${this.levelCans} DELIVERED — GO!`);
     }
 
     setScoreText() {
       this.onScore(`${this.levelCans}/${CANS_PER_LEVEL}`);
-    }
-
-    rockNext(platform) {
-      // Rocks follow the visible downhill route only. The long bypass is an
-      // uphill full-can route, so rocks never jump across to those platforms.
-      return {
-        // Rocks leave the top track through their own visible chute before the
-        // player ladder. The short segment from the chute to x=420 is a real
-        // safe landing pocket for the final climb.
-        0: { exitX: ROCK_TOP_EXIT_X, platform: 1, x: ROCK_TOP_EXIT_X },
-        1: { exitX: 75, platform: 2, x: 75 },
-        2: { exitX: 420, platform: BOTTOM_PLATFORM, x: 420 }
-      }[platform] || null;
     }
 
     startRockConnector(r, fromPlatform, next) {
@@ -967,7 +982,7 @@ export class Game {
           const platformIndex = r.platform;
           const platform = this.platforms[platformIndex];
           const speed = this.level === 3 ? 94 : 88;
-          const next = this.rockNext(platformIndex);
+          const next = ROCK_EXITS[platformIndex];
           r.vx = platform.downhill * speed;
           r.x += r.vx * dt;
           r.spin += r.vx * dt / r.r;
@@ -1024,11 +1039,12 @@ export class Game {
         if (!r.dead && (r.state === 'rolling' || r.state === 'connector')) this.checkRockCollision(r, p);
         if (attempt !== this.attemptVersion) return;
       }
-      this.rocks = this.rocks.filter((r) => !r.dead);
+      let live = 0;
+      for (const rock of this.rocks) if (!rock.dead) this.rocks[live++] = rock;
+      this.rocks.length = live;
     }
 
     checkRockCollision(r, p) {
-      if (p.invuln > 0) return;
       if (r.state === 'rolling') {
         // A rolling rock can only hit someone standing on that exact path.
         if (p.climbing || r.platform !== p.platform) return;
@@ -1056,12 +1072,8 @@ export class Game {
         this.messageTimer = .7;
       } else {
         r.dead = true;
-        this.hitPlayer(dx < 0 ? 1 : -1, 'ROCK HIT!', false);
+        this.failCurrentCan('ROCK HIT!');
       }
-    }
-
-    hitPlayer(push, text, moveCan = true) {
-      this.failCurrentCan(text);
     }
 
     failCurrentCan(text) {

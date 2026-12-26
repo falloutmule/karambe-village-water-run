@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildId": "karambe-actors2",
+  "buildId": "karambe-release5",
   "artifact": "index.html",
   "shell": "src/game.html",
   "styles": "src/game.css",
@@ -9,11 +9,29 @@
   "sfhsRuntime": "vendor/sfhs/mobile-controls (product-local neutral surface and contact-end extension)",
   "runtimeExternalDependencies": [],
   "soundtrack": {
-    "path": "src/assets/karambe-village.mp3",
-    "title": "Karambe Village",
-    "artist": "falloutmule",
-    "sourceFilename": "Karambe Village (16,85).mp3",
-    "durationSeconds": 276.359979,
-    "sha256": "d2416a67ae1a73133500fef1ffde3a61d2bf67bbf53d3930a8ed524eee975da9"
+    "title": "Karambe Village Water Run",
+    "tracks": [
+      {
+        "level": 1,
+        "title": "Spring Path",
+        "path": "src/assets/spring-path.mp3",
+        "durationSeconds": 137.142854,
+        "sha256": "b0c2bf62abef344b25b9bdee178b1d489b4b568fc4b0cb4c560a2a8dfb0ee95f"
+      },
+      {
+        "level": 2,
+        "title": "Stone Steps",
+        "path": "src/assets/stone-steps.mp3",
+        "durationSeconds": 96,
+        "sha256": "eb77c1cfad7e32e571c2c2c79a1a4077615e999c050228dbaa61cf27a5a54004"
+      },
+      {
+        "level": 3,
+        "title": "The Last Ascent",
+        "path": "src/assets/last-ascent.mp3",
+        "durationSeconds": 90,
+        "sha256": "3ec6e5b3f53e0c3b813c5b52d216defe17db04c6a3689e778289ae1c1be0f5e6"
+      }
+    ]
   }
 }

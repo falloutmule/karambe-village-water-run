@@ -27,6 +27,33 @@ try {
   await page.waitForFunction(() => window.CR?.controls);
   // Permit the initial ResizeObserver layout notification before opening contacts.
   await page.waitForTimeout(100);
+  // Trusted key events exercise native button activation on keyup, which a
+  // synthetic KeyboardEvent alone cannot verify.
+  await page.locator('#primaryBtn').focus();
+  await page.keyboard.press('Space');
+  assert.deepEqual(await page.evaluate(() => [CR.game.state, document.activeElement.id, CR.game.can.held]),
+    ['playing', 'menuBtn', true], 'Space starts the run without leaking a CAN tap');
+  await page.keyboard.press('Space');
+  assert.deepEqual(await page.evaluate(() => {
+    CR.controls.flush();
+    return [CR.game.state, CR.game.can.held];
+  }), ['playing', false], 'Space during play uses CAN even after focus returns to the menu button');
+  await page.locator('#jumpBtn').focus();
+  await page.keyboard.press('Space');
+  assert.deepEqual(await page.evaluate(() => {
+    CR.controls.flush();
+    return [CR.game.player.jumpBuffer > 0, CR.game.can.held];
+  }), [true, false], 'Space activates the focused jump proxy without placing or retrieving the can');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => CR.game.state), 'paused', 'Escape opens the pause menu');
+  await page.locator('#volumeSlider').focus();
+  const volume = await page.locator('#volumeSlider').inputValue();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(Number(await page.locator('#volumeSlider').inputValue()), Number(volume) - 10, 'volume slider receives native arrow keys');
+  await page.keyboard.press('ArrowRight');
+  await page.locator('#primaryBtn').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => CR.game.state), 'playing', 'Space resumes from the pause menu');
   const proof = await page.evaluate(() => {
     const game = CR.game, controls = CR.controls;
     const findings = [];
@@ -66,7 +93,8 @@ try {
     };
     const clean = label => {
       check(!game.input.left && !game.input.right && !game.canPress, `${label}: gameplay clear`);
-      check(!controls.read().mobile.activePointers.length && !controls.read().queuedActions.length, `${label}: ownership/queue clear`);
+      const state = controls.read();
+      check(!state.mobile.activePointers.length && !state.queuedActions.length && !state.canTransaction, `${label}: ownership/queue clear`);
       visualMatch();
     };
     check(CR.clicky === true && document.getElementById('sfhs-game-controls').dataset.surface === 'clicky', 'clicky test is query gated and mounted');
@@ -119,6 +147,53 @@ try {
     check(!game.can.held, 'release outside cannot commit');
 
     reset();
+    for (let tap = 0; tap < 2; tap++) { emit('pointerdown', 'can', 50); emit('pointerup', 'can', 50); }
+    check(controls.read().queuedActions.join() === 'begin,end,begin,end', 'two rapid taps each queue one complete CAN transaction');
+    tick();
+    check(game.can.held, 'a second tap can retrieve the can in the same frame');
+    emit('pointerdown', 'can', 50); emit('pointerup', 'can', 50);
+    emit('pointerdown', 'can', 50); emit('pointercancel', 'can', 50); tick();
+    check(!game.can.held, 'canceling a reused pointer ID keeps the previous valid tap');
+    clean('rapid tap and cancel');
+
+    const at = (platform, x) => {
+      Object.assign(game.player, { platform, x, y: game.surfaceY(platform, x), grounded: true, climbing: null, vx: 0, vy: 0 });
+      game.syncHeldCan();
+    };
+    const canButton = document.getElementById('canBtn');
+    const stepFrames = count => { for (let i = 0; i < count; i++) tick(); };
+    reset();
+    canButton.click(); tick(); check(!game.can.held, 'assistive CAN places away from the spring');
+    canButton.click(); tick(); check(game.can.held, 'assistive CAN retrieves a nearby can');
+    at(5, 70);
+    canButton.click(); stepFrames(40);
+    check(game.can.held && !game.can.full && game.can.fill > 0 && game.can.fill < 1, 'assistive CAN uses the timed fill action');
+    canButton.click(); tick();
+    check(game.can.held && !game.can.full && !game.can.fill, 'second activation cancels fill without dropping the can');
+    clean('assistive cancel');
+    canButton.click(); stepFrames(160);
+    check(game.can.held && game.can.full && !game.player.blocking, 'assistive fill completes without turning into a blocking hold');
+    clean('assistive fill');
+    at(0, 70);
+    canButton.click(); stepFrames(40);
+    check(game.can.pour > 0 && game.can.pour < 1 && !game.levelCans, 'assistive CAN uses the timed pour action');
+    stepFrames(100);
+    check(game.levelCans === 1 && game.can.held && !game.can.full, 'assisted pour banks one delivery and releases for the next can');
+    clean('assistive delivery');
+    reset(); at(5, 70);
+    canButton.click(); at(5, 140); tick();
+    check(game.can.held && !game.can.full, 'leaving the spring before the frame cancels assisted work without placing');
+    clean('assistive context change');
+    at(5, 70); canButton.click(); stepFrames(24); game.pause();
+    clean('pause during assistive fill');
+    game.resume(); stepFrames(160);
+    check(game.can.held && !game.can.full, 'resume does not restart an interrupted assistive hold');
+    at(5, 70); canButton.click(); stepFrames(20);
+    emit('pointerdown', 'can', 51); tick(); canButton.click(); tick();
+    check(controls.read().canTransaction?.source === 'pointer:51' && game.canPress, 'physical contact takes priority over assisted work and keeps ownership');
+    emit('pointercancel', 'can', 51); tick(); clean('mixed assistive and physical cancellation');
+
+    reset();
     emit('pointerdown', 'right', 10); emit('pointerdown', 'jump', 11); tick();
     check(game.input.right && game.player.vy < 0, 'movement + JUMP multitouch');
     emit('pointermove', 'right', 10, false); check(!game.input.right, 'movement clears immediately on leave');
@@ -152,7 +227,7 @@ try {
     emit('pointerdown', 'can', 12); tick(36); emit('pointerup', 'can', 12); tick();
     check(game.can.held, 'CAN hold release is not a quick tap');
     reset();
-    emit('pointerdown', 'can', 13); emit('pointerup', 'can', 13); game.hitPlayer(1, 'TEST HIT'); tick();
+    emit('pointerdown', 'can', 13); emit('pointerup', 'can', 13); game.failCurrentCan('TEST HIT'); tick();
     check(game.can.held, 'hit discards already queued tap'); clean('hit');
     reset();
     emit('pointerdown', 'left', 14); emit('pointerdown', 'can', 15); tick(); game.pause(); clean('pause');

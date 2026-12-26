@@ -16,7 +16,7 @@
   <div id="controls" aria-label="Game controls">
     <button class="sr-control" id="leftBtn" aria-label="Move left one step; hold A or Left Arrow for continuous movement"></button>
     <button class="sr-control" id="rightBtn" aria-label="Move right one step; hold D or Right Arrow for continuous movement"></button>
-    <button class="sr-control" id="canBtn" aria-label="Use the jerry can with C or Space"></button>
+    <button class="sr-control" id="canBtn" aria-label="Use can. Activate to place or pick up. At the spring or village, activate to fill or pour. Activate again to cancel. Hold C or Space to block rocks."></button>
     <button class="sr-control" id="jumpBtn" aria-label="Jump with W or Up Arrow"></button>
   </div>
   <div id="footer">
@@ -27,27 +27,42 @@
 </div>
 
 <div id="overlay" class="open" role="dialog" aria-modal="true" aria-labelledby="overlayTitle" aria-describedby="overlaySubtitle" aria-hidden="false">
-  <div class="panel"><div class="poster-brand" aria-hidden="true"><img id="posterLogo" alt="" width="355" height="78"><img id="posterHero" alt="" width="960" height="320"></div>
-    <h1 id="overlayTitle">Karambe Village<br>Water Run</h1>
-    <h2 id="overlaySubtitle">Three levels. Three cans each. Fastest total time wins.</h2>
-    <div id="overlayBody" class="rules">
-      <div class="rule"><b>Move:</b> hold ◀ / ▶. Keep moving into a ladder to climb. Follow the short path downhill to water.</div>
-      <div class="rule"><b>CAN:</b> tap to place ahead or pick up. Hold at water to fill; hold at the village to deliver.</div>
-      <div class="rule"><b>Full can:</b> take the long path left of water. To jump, put it down, jump, then retrieve it.</div>
-      <div class="rule"><b>Rocks (L2+):</b> face the rock and hold CAN to block, or place the can in its path.</div>
-      <div class="rule"><b>Snakes (L3):</b> jump onto them or place a full can ahead to crush them.</div>
-      <div class="rule"><b>Fast retry:</b> delivered cans stay banked. Only time is lost. Complete Levels 1, 2, and 3 in one full run to permanently unlock Level Select.</div>
+  <div class="panel">
+    <div class="poster-brand">
+      <img id="posterLogo" alt="" width="476" height="96">
+      <h1 id="overlayTitle">Village Water Run</h1>
+      <img id="posterHero" alt="" width="928" height="522">
+      <img id="homecoming" alt="" width="900" height="300">
     </div>
+    <div id="overlaySubtitle">Bring three cans of water home in each level.</div>
     <div id="statsBox" class="stats hidden"></div>
     <div id="levelSelectBox" class="level-select hidden" aria-label="Level select"></div>
-    <button id="primaryBtn" class="action">START WATER RUN</button>
-    <button id="secondaryBtn" class="action secondary hidden">RESTART ROUND</button>
-    <button id="soundBtn" class="action tertiary">SOUND: ON</button>
+    <button id="primaryBtn" class="action">START FULL RUN</button>
+    <div class="options">
+      <button id="secondaryBtn" class="action secondary hidden">HOW TO PLAY</button>
+      <button id="homeBtn" class="action secondary hidden">MAIN MENU</button>
+    </div>
+    <div id="overlayBody" class="rules hidden">
+      <div class="rule"><b>Find the spring</b> Hold LEFT or RIGHT. Keep moving into a ladder to climb. Cross the wooden bridge before it breaks.</div>
+      <div class="rule"><b>Bring water home</b> Hold CAN at the spring to fill it. Go left to take the long way up. Hold CAN by the tank to pour.</div>
+      <div class="rule"><b>Place the can</b> Tap CAN to set it down in front of you. Tap again nearby to pick it up. You can’t jump with a full can.</div>
+      <div class="rule"><b>Rocks</b> Face a rock and hold CAN to block it, or put the can in its path.</div>
+      <div class="rule"><b>Snakes</b> Land on a snake to squash it, or set a full can down on it.</div>
+      <div class="rule"><b>Try again</b> You keep delivered cans after a hit or fall. The clock keeps running. Finish all three levels in one run to unlock Level Select permanently.</div>
+      <div class="rule keys"><b>Keyboard</b> Move with A/D or the arrows. Use C or Space for CAN, W or ↑ for JUMP and Esc to pause.</div>
+    </div>
+    <div class="mix">
+      <button id="soundBtn" class="switch" type="button" aria-pressed="true">SOUND: ON</button>
+      <button id="musicBtn" class="switch" type="button" aria-pressed="true">MUSIC: ON</button>
+    </div>
     <label class="sound-adjust" for="volumeSlider"><span>VOLUME</span><input id="volumeSlider" type="range" min="10" max="100" step="10" value="100" aria-label="Game volume"><output id="volumeValue" for="volumeSlider">100%</output></label>
-    <p class="soundtrack-credit">Soundtrack: Karambe Village — falloutmule</p>
-    <a id="downloadBtn" class="action secondary" href="index.html" download="Karambe-Village-Water-Run.html">DOWNLOAD OFFLINE GAME</a>
-    <button id="installBtn" class="action tertiary">ADD TO HOME SCREEN</button>
-    <div id="offlineStatus" class="offline-status hidden">OFFLINE COPY — NO CONNECTION NEEDED</div>
+    <div id="musicTitle" class="track hidden"></div>
+    <div class="access">
+      <a id="downloadBtn" href="index.html" download="Karambe-Village-Water-Run.html" aria-label="Download offline game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-6-5 6 6 6-6M3 15v6h18v-6"/></svg>Save offline</a>
+      <button id="installBtn" type="button" aria-controls="installHelp" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-8 9 8M6 9v12h12V9m-6 2v7m-3.5-3.5h7"/></svg>Home screen</button>
+    </div>
+    <div id="installHelp" class="offline-status hidden">In Chrome, open ⋮ and choose Add to Home screen. In Safari, use Share. Save offline downloads a separate copy you can play without a connection.</div>
+    <div id="offlineStatus" class="offline-status hidden">Offline copy · No connection needed</div>
   </div>
 </div>
 <div id="gameStatus" class="sr-only" aria-live="polite" aria-atomic="true"></div>

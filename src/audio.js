@@ -1,5 +1,10 @@
-  import soundtrackUrl from './assets/karambe-village.mp3';
-  // Full user-supplied soundtrack, embedded at build time. Effects remain synthesized locally.
+  import springPath from './assets/spring-path.mp3';
+  import stoneSteps from './assets/stone-steps.mp3';
+  import lastAscent from './assets/last-ascent.mp3';
+  // Keep one streaming decoder. Only the current route gets a media source.
+  const tracks = [springPath, stoneSteps, lastAscent];
+  const titles = ['Spring Path', 'Stone Steps', 'The Last Ascent'];
+  const MUSIC_GAIN = .72;
   const MAX_MASTER_GAIN = 6;
   export class SoundBank {
     constructor() {
@@ -12,12 +17,15 @@
       this.noiseBuffer = null;
       this.soundtrack = document.getElementById('soundtrack');
       this.soundtrackSource = null;
-      this.soundtrackPending = false;
+      this.soundtrackPending = null;
+      this.loadedLevel = 0;
       this.soundtrackBlocked = false;
       this.enabled = true;
+      this.musicEnabled = true;
       this.volume = 1;
       try {
         this.enabled = localStorage.getItem('karambe-audio-enabled') !== '0';
+        this.musicEnabled = localStorage.getItem('karambe-music-enabled') !== '0';
         const storedVolume = Number.parseFloat(localStorage.getItem('karambe-audio-volume'));
         if (Number.isFinite(storedVolume)) this.volume = Math.min(1, Math.max(.1, storedVolume));
       } catch {}
@@ -27,6 +35,7 @@
       this.cooldowns = new Map();
       this.diagnostics = { unlocks: 0, scheduled: 0, sfxVoices: 0, controlCues: 0, activeVoices: 0, playing: false, enabled: this.enabled, volume: this.volume, level: 1, contextState: 'unavailable', lastUnlockError: '', soundtrackStarts: 0, soundtrackPlaying: false, soundtrackTime: 0, soundtrackDuration: 0, soundtrackError: '' };
       this.soundtrack.addEventListener('playing', () => {
+        if (!this.wantsMusic()) { this.pauseMusic(); return; }
         this.diagnostics.soundtrackStarts++;
         this.diagnostics.soundtrackPlaying = true;
       });
@@ -68,7 +77,7 @@
             peakCurve[i] = Math.sign(value) * (magnitude <= .9 ? magnitude : .9 + .1 * (knee - knee * knee / 2));
           }
           this.peakGuard.curve = peakCurve;
-          this.musicBus.gain.value = .72;
+          this.musicBus.gain.value = MUSIC_GAIN;
           this.sfxBus.gain.value = 1;
           this.musicBus.connect(this.master);
           this.sfxBus.connect(this.master);
@@ -76,7 +85,6 @@
           this.limiter.connect(this.peakGuard).connect(this.ctx.destination);
           this.soundtrackSource = this.ctx.createMediaElementSource(this.soundtrack);
           this.soundtrackSource.connect(this.musicBus);
-          this.soundtrack.src = soundtrackUrl;
           const size = this.ctx.sampleRate;
           this.noiseBuffer = this.ctx.createBuffer(1, size, this.ctx.sampleRate);
           const data = this.noiseBuffer.getChannelData(0);
@@ -84,7 +92,7 @@
           for (let i = 0; i < size; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; data[i] = (seed / 4294967296) * 2 - 1; }
           this.diagnostics.unlocks++;
         }
-        if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+        if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') this.ctx.resume().catch(() => {});
         this.diagnostics.contextState = this.ctx.state;
         this.diagnostics.lastUnlockError = '';
         this.soundtrackBlocked = false;
@@ -105,6 +113,13 @@
       }
       if (!this.enabled) this.stopAll();
     }
+    setMusicEnabled(value) {
+      this.musicEnabled = Boolean(value);
+      try { localStorage.setItem('karambe-music-enabled', this.musicEnabled ? '1' : '0'); } catch {}
+      if (!this.musicEnabled) this.pauseMusic();
+      else if (this.playing) this.unlock();
+    }
+    trackTitle(level) { return titles[level - 1]; }
     setVolume(value) {
       this.volume = Math.min(1, Math.max(.1, Number(value) || 1));
       this.diagnostics.volume = this.volume;
@@ -116,9 +131,17 @@
         this.master.gain.setValueAtTime(gain, this.ctx.currentTime);
       }
     }
-    stopAll() {
+    pauseMusic() {
+      this.soundtrackPending = null;
       this.soundtrack.pause();
       this.diagnostics.soundtrackPlaying = false;
+      if (this.musicBus) {
+        this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicBus.gain.setValueAtTime(MUSIC_GAIN, this.ctx.currentTime);
+      }
+    }
+    stopAll() {
+      this.pauseMusic();
       for (const voice of [...this.voices]) {
         try { voice.source.stop(); } catch {}
         voice.source.disconnect(); voice.amp.disconnect();
@@ -172,7 +195,7 @@
       this.musicBus.gain.cancelScheduledValues(now);
       this.musicBus.gain.setValueAtTime(this.musicBus.gain.value, now);
       this.musicBus.gain.linearRampToValueAtTime(amount, now + .025);
-      this.musicBus.gain.linearRampToValueAtTime(.72, now + duration);
+      this.musicBus.gain.linearRampToValueAtTime(MUSIC_GAIN, now + duration);
     }
     limited(name, interval, effect) {
       if (!this.available()) return;
@@ -180,29 +203,43 @@
       if (now < (this.cooldowns.get(name) || 0)) return;
       this.cooldowns.set(name, now + interval); effect();
     }
-    startMusic(restart = false) {
-      if (restart) {
+    startMusic(level, restart = false) {
+      this.level = level;
+      this.diagnostics.level = level;
+      if (restart || level !== this.loadedLevel) {
         this.stopAll();
-        this.soundtrack.currentTime = 0;
+        if (this.loadedLevel) this.soundtrack.currentTime = 0;
         this.diagnostics.soundtrackTime = 0;
       }
       this.playing = true;
       this.diagnostics.playing = this.enabled && !document.hidden;
       this.unlock();
     }
+    wantsMusic() {
+      return this.playing && this.enabled && this.musicEnabled && !document.hidden && !!this.ctx;
+    }
     playSoundtrack() {
-      if (!this.playing || !this.enabled || document.hidden || !this.ctx || this.soundtrackBlocked || this.soundtrackPending || !this.soundtrack.paused) return;
-      this.soundtrackPending = true;
-      this.soundtrack.play().then(() => {
+      if (!this.wantsMusic() || this.soundtrackBlocked || this.soundtrackPending || !this.soundtrack.paused) return;
+      if (this.level !== this.loadedLevel || this.soundtrack.error) {
+        this.loadedLevel = this.level;
+        this.diagnostics.soundtrackDuration = 0;
+        this.soundtrack.src = tracks[this.level - 1];
+      }
+      // Ignore resolution of an older play() after a pause or source change.
+      const pending = this.soundtrack.play();
+      this.soundtrackPending = pending;
+      pending.then(() => {
+        if (pending !== this.soundtrackPending) return;
         this.diagnostics.soundtrackError = '';
-        if (!this.playing || !this.enabled || document.hidden) this.soundtrack.pause();
+        if (!this.wantsMusic()) this.pauseMusic();
       }).catch(error => {
-        // A pause/reset may abort an in-flight start. The next active frame can retry it.
-        if (error.name !== 'AbortError') {
+        if (pending === this.soundtrackPending && error.name !== 'AbortError') {
           this.soundtrackBlocked = true;
           this.diagnostics.soundtrackError = error instanceof Error ? error.message : String(error);
         }
-      }).finally(() => { this.soundtrackPending = false; });
+      }).finally(() => {
+        if (this.soundtrackPending === pending) this.soundtrackPending = null;
+      });
     }
     tick(dt, { playing = false, level = 1 } = {}) {
       const active = Boolean(playing && this.enabled && !document.hidden);
@@ -230,9 +267,13 @@
     noJump() { this.limited('warning', .35, () => this.tone(115, .12, 'triangle', .05, 75)); }
     pickup() { this.tone(360, .07, 'square', .028, 510); }
     drop() { this.tone(145, .08, 'triangle', .045, 95); }
-    fillTick() { this.tone(650, .035, 'sine', .022, 710); }
+    fillTick(tick) {
+      const pitch = 320 + 44 * tick;
+      this.tone(pitch, .085, 'sine', .038, pitch * 1.55);
+      this.tone(pitch * 1.3, .05, 'sine', .018, pitch * 1.85, .038);
+    }
     filled() { this.tone(420, .12, 'triangle', .05, 720); this.tone(720, .14, 'triangle', .045, 930, .07); }
-    pour() { this.tone(510, .13, 'sine', .045, 310); }
+    pour() { this.noise(.25, .015); this.tone(510, .13, 'sine', .045, 310); }
     score() { this.tone(520, .12, 'triangle', .05, 780); this.tone(780, .16, 'triangle', .045, 1040, .09); }
     block() { this.duckMusic(.48, .14); this.noise(.06, .04); this.tone(220, .09, 'square', .04, 95); }
     hit() { this.duckMusic(.34, .24); this.noise(.14, .045); this.tone(90, .18, 'sawtooth', .035, 55); }

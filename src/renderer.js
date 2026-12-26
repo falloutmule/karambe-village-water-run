@@ -1,13 +1,17 @@
 import {
-  WORLD_W, WORLD_H, CANS_PER_LEVEL, LEVELS, ROCK_TOP_EXIT_X,
+  WORLD_W, WORLD_H, CANS_PER_LEVEL, ROCK_TOP_EXIT_X,
   BRIDGE_X1, BRIDGE_X2, BOTTOM_PLATFORM, UPPER_BYPASS, LOWER_BYPASS,
-  clamp, lerp, rand, formatTime, mixColor
+  clamp, lerp, formatTime, mixColor
 } from './game.js';
+import { bridgeArtwork, pathArtwork, ladder } from './terrain.js';
+import { nextLadder, routePrompt } from './guidance.js';
 import { createIllustrations, drawActorFrame, INK, PAPER, INDIGO } from './illustration.js';
 
 const CHIMP_X = 420, CHIMP_FEET_Y = 130;
 const CAN_SCALE = .82;
 const CAN_GRIP_TO_BASE = 25 * CAN_SCALE;
+const SPRING_CENTER = 74;
+const unfilledCan = new Path2D('M5 6H19L21 22H3ZM8 6V2H15V6M7 10L17 18M17 10L7 18');
 
 // Crown position relative to each carrying pose's waist pivot and upper bound.
 // Climbing fingertips extend above the hair and should overlap the jug.
@@ -21,7 +25,8 @@ const crownSeats = {
 const tuckedPoseOffsets = { jump: [0, -17], carryJump: [0, -13], climbB: [-3, -11.5] };
 
 function playerPose(player, held, working) {
-  if (player.blocking) return 'block';
+  // At the very edge a raised, outstretched jug would be outside the playfield.
+  if (player.blocking && (player.facing > 0 || player.x >= 47)) return 'block';
   if (working) return 'work';
   const leading = Math.sin(player.step) >= 0;
   if (player.climbing) return leading ? 'climb' : 'climbB';
@@ -29,6 +34,12 @@ function playerPose(player, held, working) {
   if (Math.abs(player.vx) <= 8) return held ? 'carry' : 'idle';
   if (held) return leading ? 'carryA' : 'carryB';
   return leading ? 'walkA' : 'walkB';
+}
+
+function workFacing(game) {
+  if (game.can.fill) return game.player.x < SPRING_CENTER ? 1 : -1;
+  if (game.can.pour) return -1;
+  return game.player.facing;
 }
 
 export class Renderer {
@@ -39,7 +50,11 @@ export class Renderer {
     this.stamps = createIllustrations();
     this.staticBackground = document.createElement('canvas');
     this.staticTerrain = document.createElement('canvas');
-    for (const layer of [this.staticBackground, this.staticTerrain]) { layer.width = WORLD_W; layer.height = WORLD_H; }
+    this.staticBackground.width = WORLD_W;
+    this.staticBackground.height = WORLD_H;
+    this.staticTerrain.width = WORLD_W * 1.5;
+    this.staticTerrain.height = WORLD_H * 1.5;
+    this.staticTerrain.getContext('2d').scale(1.5, 1.5);
     this.buildStaticLayers();
     this.resize();
   }
@@ -52,6 +67,9 @@ export class Renderer {
       if (this.canvas.height !== height) this.canvas.height = height;
       this.scaleX = this.canvas.width / WORLD_W;
       this.scaleY = this.canvas.height / WORLD_H;
+      // Phone browser bars can take a quarter of the available height.
+      // Compensate for that compression on text and circular cues.
+      this.textScale = clamp(this.scaleX / this.scaleY, .86, 1.32);
     }
 
     buildStaticLayers() {
@@ -62,6 +80,10 @@ export class Renderer {
       background.lineCap = terrain.lineCap = 'round';
       background.lineJoin = terrain.lineJoin = 'round';
       this.drawBackground(background);
+      if (this.art?.landmarks) {
+        // The acacia sits on a distant shoulder, behind the ladder.
+        background.drawImage(this.art.landmarks, 320,355,315,225, 441,237,77,55);
+      }
       this.drawChimpPerch(terrain);
       this.drawVillage(terrain);
       this.drawMountainPaths(terrain);
@@ -71,32 +93,28 @@ export class Renderer {
 
     setArt(art) {
       this.art = art;
-      if (art.landscape) {
-        const background = this.staticBackground.getContext('2d');
-        background.clearRect(0, 0, WORLD_W, WORLD_H);
-        this.drawBackground(background);
-      }
+      this.buildStaticLayers();
     }
 
     render() {
       const ctx = this.ctx;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       ctx.setTransform(this.scaleX, 0, 0, this.scaleY, 0, 0);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      this.drawSky(ctx);
+      if (!this.art?.landscape) this.drawSky(ctx);
       ctx.drawImage(this.staticBackground, 0, 0);
       const dusk = clamp((this.game.currentLevelProgress() - .55) / .45, 0, 1);
       if (dusk) { ctx.fillStyle = `rgba(37,38,57,${dusk * .42})`; ctx.fillRect(0,0,WORLD_W,WORLD_H); }
       this.drawSun(ctx);
-      ctx.drawImage(this.staticTerrain, 0, 0);
-      this.drawBridge(ctx);
+      ctx.drawImage(this.staticTerrain, 0, 0, WORLD_W, WORLD_H);
+      bridgeArtwork(ctx, this.game, BRIDGE_X1, BRIDGE_X2);
+      this.drawRouteMarker(ctx);
       this.drawChimp(ctx);
       if (this.game.hasSnakes()) this.drawSnakes(ctx);
       if (this.game.hasRocks()) this.drawRocks(ctx);
-      if (!this.game.respawning && !this.game.can.held) {
+      if (!this.game.can.held) {
         const canY = this.game.surfaceY(this.game.can.platform, this.game.can.x) - CAN_GRIP_TO_BASE - this.game.can.dropLift * 34;
+        this.shadow(ctx, this.game.can.x, this.game.surfaceY(this.game.can.platform, this.game.can.x), 11);
         ctx.save();
         ctx.translate(this.game.can.x, canY);
         if (this.game.can.hitFlash > 0) ctx.rotate(Math.sin(this.game.elapsed * 48) * .16 * (this.game.can.hitFlash / .35));
@@ -141,11 +159,14 @@ export class Renderer {
 
     drawSun(ctx) {
       const p = this.game.currentLevelProgress();
-      const x = 350 + Math.sin(Math.PI * p) * 26;
-      const y = lerp(76, 430, p);
-      const radius = 49;
+      const x = 316 + Math.sin(Math.PI * p) * 30;
+      const y = lerp(99, 430, p);
+      const radius = 43;
       const warm = clamp((p - .58) / .42, 0, 1);
       ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(this.scaleY/this.scaleX, 1);
+      ctx.translate(-x, -y);
       ctx.fillStyle = mixColor('rgb(230,185,63)', 'rgb(182,95,59)', warm);
       ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = PAPER; ctx.lineWidth = 1.5;
@@ -158,6 +179,10 @@ export class Renderer {
     }
 
     drawVillage(ctx) {
+      if (this.art?.landmarks) {
+        ctx.drawImage(this.art.landmarks, 5,83,308,201, 82,86,137,90);
+        return;
+      }
       ctx.fillStyle = '#8d9057';
       ctx.beginPath(); ctx.ellipse(72, 147, 74, 12, 0, 0, Math.PI*2); ctx.fill();
       this.drawHut(ctx, 18, 114, .85, '#b65f3b');
@@ -188,38 +213,17 @@ export class Renderer {
         }
       }
       this.drawRockChute(ctx, ROCK_TOP_EXIT_X, this.game.surfaceY(0, ROCK_TOP_EXIT_X), this.game.surfaceY(1, ROCK_TOP_EXIT_X));
-      this.drawSteps(ctx, 420, this.game.surfaceY(0,420), this.game.surfaceY(1,420), -1);
-      this.drawSteps(ctx, 75, this.game.surfaceY(1,75), this.game.surfaceY(2,75), 1);
-      this.drawSteps(ctx, 420, this.game.surfaceY(2,420), this.game.surfaceY(BOTTOM_PLATFORM,420), -1);
-      this.drawSteps(ctx, 35, this.game.surfaceY(BOTTOM_PLATFORM,35), this.game.surfaceY(LOWER_BYPASS,35), 1);
-      this.drawSteps(ctx, 385, this.game.surfaceY(LOWER_BYPASS,385), this.game.surfaceY(UPPER_BYPASS,385), -1);
-      this.drawSteps(ctx, 25, this.game.surfaceY(UPPER_BYPASS,25), this.game.surfaceY(1,25), 1);
-      this.drawRouteSigns(ctx);
-    }
-
-    drawRouteSigns(ctx) {
-      const bridgeY = this.game.surfaceY(2, 260) - 44;
-      ctx.save();
-      ctx.fillStyle = '#70502d';
-      ctx.fillRect(248, bridgeY - 4, 5, 36);
-      ctx.fillStyle = '#f2ce68';
-      ctx.beginPath(); ctx.roundRect(205, bridgeY - 28, 91, 28, 5); ctx.fill();
-      ctx.strokeStyle = '#6f4e28'; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#3b2b20'; ctx.font = '900 9px system-ui'; ctx.textAlign = 'center';
-      ctx.fillText('EMPTY CAN ONLY', 250.5, bridgeY - 11);
-
-      const routeY = this.game.surfaceY(BOTTOM_PLATFORM, 130) - 52;
-      ctx.fillStyle = '#70502d';
-      ctx.fillRect(126, routeY - 2, 5, 35);
-      ctx.fillStyle = '#ffd85a';
-      ctx.beginPath(); ctx.roundRect(72, routeY - 28, 112, 28, 5); ctx.fill();
-      ctx.strokeStyle = '#6f4e28'; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#3b2b20'; ctx.font = '900 10px system-ui';
-      ctx.fillText('← FULL CAN PATH', 128, routeY - 11);
-      ctx.restore();
+      for (const [x, a, b] of [
+        [420,0,1], [75,1,2], [420,2,BOTTOM_PLATFORM], [35,BOTTOM_PLATFORM,LOWER_BYPASS],
+        [385,LOWER_BYPASS,UPPER_BYPASS], [25,UPPER_BYPASS,1]
+      ]) ladder(ctx, x, this.game.surfaceY(a,x), this.game.surfaceY(b,x));
     }
 
     drawPathSegment(ctx, index, x1, x2) {
+      if (this.art?.terraces) {
+        pathArtwork(ctx, this.art.terraces, this.game, index, x1, x2);
+        return;
+      }
       const y1 = this.game.surfaceY(index, x1), y2 = this.game.surfaceY(index, x2);
       ctx.save(); ctx.lineCap='butt'; ctx.lineJoin='bevel';
       ctx.fillStyle='#a66743'; ctx.strokeStyle='#6f4935'; ctx.lineWidth=1.2;
@@ -240,22 +244,6 @@ export class Renderer {
       ctx.restore();
     }
 
-    drawSteps(ctx, x, y1, y2, side) {
-      const top = Math.min(y1,y2), bottom = Math.max(y1,y2);
-      ctx.strokeStyle = '#554b39'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(x-11, top); ctx.lineTo(x-12, bottom+3); ctx.moveTo(x+11,top); ctx.lineTo(x+12,bottom+3); ctx.stroke();
-      ctx.fillStyle = '#b88750';
-      const n = 6;
-      for (let i=0;i<n;i++) {
-        const y = lerp(top, bottom, (i+.5)/n);
-        ctx.fillRect(x - 14, y - 3, 28, 6);
-        ctx.strokeStyle='#554b39'; ctx.lineWidth=1; ctx.strokeRect(x-14,y-3,28,6);
-        ctx.fillStyle = '#e4c18a'; ctx.fillRect(x - 12, y - 2, 23, 1); ctx.fillStyle = '#b88750';
-      }
-      ctx.strokeStyle = '#949260'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x + side*18, top); ctx.lineTo(x + side*18, bottom); ctx.stroke();
-    }
-
     drawRockChute(ctx, x, y1, y2) {
       const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
       ctx.save();
@@ -266,48 +254,20 @@ export class Renderer {
       ctx.strokeStyle = '#776254';
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(x - 9, top); ctx.lineTo(x - 9, bottom); ctx.moveTo(x + 9, top); ctx.lineTo(x + 9, bottom); ctx.stroke();
-      for (let y = top + 13; y < bottom - 7; y += 24) {
-        const offset=Math.floor(y/24)%2 ? -2 : 3;
-        ctx.drawImage(this.stamps.rock,x+offset-5,y-6,10,12);
+      for (let y = top + 18; y < bottom - 7; y += 19) {
+        ctx.strokeStyle = '#977252'; ctx.lineWidth=1.6;
+        ctx.beginPath(); ctx.moveTo(x-4,y); ctx.lineTo(x,y+4); ctx.lineTo(x+4,y); ctx.stroke();
       }
-      ctx.fillStyle = '#ffe47a';
-      ctx.font = '900 8px system-ui';
-      ctx.textAlign = 'center';
-      ctx.fillText('ROCK CHUTE', x, top - 8);
-      ctx.restore();
-    }
-
-    drawBridge(ctx) {
-      const y1 = this.game.surfaceY(2, BRIDGE_X1), y2 = this.game.surfaceY(2, BRIDGE_X2);
-      const b = this.game.bridge;
-      ctx.save();
-      const warningShake = b.state === 'warning' && !this.game.reducedMotion ? Math.sin(b.shake * 44) * 2.4 : 0;
-      ctx.translate(0, warningShake);
-      ctx.strokeStyle = '#4c3324'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(BRIDGE_X1 - 5, y1 - 20); ctx.quadraticCurveTo(260, (y1+y2)/2 - 10, BRIDGE_X2 + 5, y2 - 20); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(BRIDGE_X1 - 5, y1 + 5); ctx.quadraticCurveTo(260, (y1+y2)/2 + 15, BRIDGE_X2 + 5, y2 + 5); ctx.stroke();
-      let visibleT = 1;
-      if (b.state === 'rebuilding') visibleT = 1 - b.timer / .65;
-      const count = 8;
-      for (let i=0;i<count;i++) {
-        if (b.state === 'collapsed' && i > 1 && i < count-2) continue;
-        if (b.state === 'rebuilding' && i/count > visibleT) continue;
-        const t = i/(count-1);
-        let x = lerp(BRIDGE_X1, BRIDGE_X2, t);
-        let y = lerp(y1, y2, t);
-        if (b.state === 'collapsed' && (i===1 || i===count-2)) y += 18;
-        ctx.save(); ctx.translate(x,y); ctx.rotate(.08*Math.sin(i*2.2));
-        ctx.fillStyle = b.state === 'warning' && i%2 ? '#b47d41' : '#8a5a33';
-        ctx.fillRect(-10,-13,20,25);
-        ctx.fillStyle = '#c89353'; ctx.fillRect(-10,-13,20,4);
-        ctx.strokeStyle = '#50301f'; ctx.lineWidth = 1.5; ctx.strokeRect(-10,-13,20,25);
-        if (b.state === 'warning' && i===3) { ctx.beginPath(); ctx.moveTo(-2,-10); ctx.lineTo(4,-2); ctx.lineTo(-3,8); ctx.stroke(); }
-        ctx.restore();
-      }
+      ctx.strokeStyle = '#e4b467'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x-5,top+7); ctx.lineTo(x,top+12); ctx.lineTo(x+5,top+7); ctx.stroke();
       ctx.restore();
     }
 
     drawPuddle(ctx) {
+      if (this.art?.landmarks) {
+        ctx.drawImage(this.art.landmarks, 7,432,303,141, 10,756,140,65);
+        return;
+      }
       const y = this.game.surfaceY(BOTTOM_PLATFORM, 70) + 20;
       ctx.fillStyle = '#9b9767'; ctx.beginPath(); ctx.ellipse(70, y+9, 69, 18, 0, 0, Math.PI*2); ctx.fill();
       ctx.fillStyle = '#5b97a7'; ctx.beginPath(); ctx.ellipse(70, y, 58, 15, 0, 0, Math.PI*2); ctx.fill();
@@ -320,6 +280,10 @@ export class Renderer {
     }
 
     drawTank(ctx) {
+      if (this.art?.landmarks) {
+        ctx.drawImage(this.art.landmarks, 370,57,216,245, 3,112,48,55);
+        return;
+      }
       const x=48, y=this.game.surfaceY(0,65)-48;
       ctx.save(); ctx.translate(x,y);
       ctx.fillStyle='#b6b5a1'; ctx.fillRect(-22,-15,44,43);
@@ -403,7 +367,9 @@ export class Renderer {
     drawSnakes(ctx) {
       for (const s of this.game.snakes) {
         const y = this.game.surfaceY(s.platform, s.x);
-        ctx.save(); ctx.translate(s.x,y-4);
+        this.shadow(ctx, s.x, y, 18);
+        ctx.save(); ctx.translate(s.x,y-4); ctx.scale(s.dir, 1);
+        if (s.cooldown > 0) ctx.globalAlpha = .55;
         if (s.squashed) {
           ctx.strokeStyle='#737b48'; ctx.lineWidth=7; ctx.beginPath(); ctx.moveTo(-14,0); ctx.quadraticCurveTo(-5,4,2,0); ctx.quadraticCurveTo(9,-4,15,0); ctx.stroke();
           ctx.fillStyle='#c5b75b'; ctx.beginPath(); ctx.ellipse(14,-1,7,3,0,0,Math.PI*2); ctx.fill();
@@ -431,18 +397,34 @@ export class Renderer {
           x += (CHIMP_X - r.sx) * handWeight;
           y += (CHIMP_FEET_Y + this.chimpRockY() - r.sy) * handWeight;
         }
+        if (r.state === 'thrown') {
+          // Thrown stones are harmless in the air. Mark their exact landing.
+          const ground = this.game.surfaceY(0, r.tx);
+          const radius = 20 - 8 * r.t;
+          ctx.save();
+          ctx.fillStyle='rgba(100,39,20,.65)';
+          ctx.beginPath(); ctx.ellipse(r.tx, ground-1, radius, 4, .1, 0, Math.PI*2); ctx.fill();
+          ctx.strokeStyle='#ffd55a'; ctx.lineWidth=2; ctx.stroke();
+          ctx.restore();
+        } else if (r.state === 'rolling') this.shadow(ctx,x,y+r.r,10);
         ctx.save(); ctx.translate(x,y); ctx.rotate(r.spin);
         ctx.drawImage(this.stamps.rock,-r.r,-r.r,r.r*2,r.r*2);
         ctx.restore();
       }
     }
 
+    shadow(ctx, x, y, width) {
+      ctx.save(); ctx.fillStyle = 'rgba(57,31,18,.42)';
+      ctx.beginPath(); ctx.ellipse(x, y+1, width, 3, 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
+    }
+
     drawPlayer(ctx) {
       const p = this.game.player;
-      if (p.dead || this.game.respawning) return;
-      const blink = p.invuln > 0 && Math.floor(p.invuln*14)%2===0;
-      if (blink) return;
-      ctx.save(); ctx.translate(p.x,p.y); ctx.scale(p.facing,1);
+      if (!p.climbing && !(p.platform === 2 && this.game.bridgeIsOpenAt(p.x))) {
+        this.shadow(ctx, p.x, this.game.surfaceY(p.platform, p.x), p.grounded ? 17 : 11);
+      }
+      const facing = workFacing(this.game);
+      ctx.save(); ctx.translate(p.x,p.y); ctx.scale(facing,1);
       const climbing = !!p.climbing;
       const can = this.game.can;
       if (this.art?.playerFrames) {
@@ -456,7 +438,8 @@ export class Renderer {
           } else if (pose === 'work') {
             const pouring = can.pour > 0;
             const tilt = pouring ? .35 + Math.min(1, can.pour * 4) * .6 : -.12;
-            this.drawCan(ctx, pouring ? 29 : 25, -31, can.full, tilt);
+            const reach = pouring ? Math.min(p.x-12, 29) : 25;
+            this.drawCan(ctx, reach, -31, can.full, tilt);
           } else {
             const [x, inset] = crownSeats[pose];
             this.drawCan(ctx, x, frame.y + inset - CAN_GRIP_TO_BASE, can.full);
@@ -513,57 +496,105 @@ export class Renderer {
       ctx.globalAlpha=1;
     }
 
-    drawWorldUI(ctx) {
-      const p = this.game.player;
-      const levelLabel = `L${this.game.level}  ${this.game.levelConfig().name}  •  ${this.game.levelCans}/${CANS_PER_LEVEL}`;
-      ctx.save();
-      ctx.font = 'bold 20px Georgia';
-      const timeLabel = formatTime(this.game.elapsed);
-      const timeW = ctx.measureText(timeLabel).width + 20;
-      const timeX = WORLD_W - timeW - 8;
-      const available = timeX - 16;
-      const fontSize = Math.min(20, 20 * (available - 19) / ctx.measureText(levelLabel).width);
-      ctx.font = `bold ${fontSize}px Georgia`;
-      const levelW = ctx.measureText(levelLabel).width + 19;
-      ctx.fillStyle = PAPER;
-      ctx.fillRect(8,8,levelW,25); ctx.strokeStyle=INDIGO; ctx.lineWidth=1; ctx.strokeRect(8,8,levelW,25);
-      ctx.fillStyle = INDIGO;
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(levelLabel, 18, 21);
-      ctx.font = 'bold 20px Georgia';
-      ctx.fillStyle = INDIGO;
-      ctx.fillRect(timeX,8,timeW,25);
-      ctx.fillStyle = PAPER;
-      ctx.textAlign = 'center';
-      ctx.fillText(timeLabel, timeX + timeW / 2, 21);
-      ctx.restore();
-      let prompt = '';
-      if (this.game.state === 'playing') {
-        if (this.game.respawning) prompt = this.game.message;
-        else if (this.game.can.held && !this.game.can.full && p.platform === BOTTOM_PLATFORM && p.x < 112 && p.grounded) prompt = 'HOLD CAN TO FILL';
-        else if (this.game.can.held && this.game.can.full && p.platform === 0 && p.x < 112 && p.grounded) prompt = 'HOLD CAN TO POUR';
-        else if (this.game.can.held && this.game.can.full && p.platform === BOTTOM_PLATFORM && p.x < 125 && p.grounded) prompt = 'FULL CAN — TAKE THE LONG PATH LEFT';
-        else if (this.game.can.held && this.game.can.full && p.platform === 2 && p.x > BRIDGE_X1 - 45 && p.x < BRIDGE_X2 + 45) prompt = 'BRIDGE TOO WEAK — TAKE THE LONG PATH';
-        else if (!this.game.can.held && this.game.can.platform === p.platform && Math.abs(this.game.can.x-p.x)<45) prompt = 'TAP CAN TO PICK UP';
-        else if (p.fullCanWarning > 0) prompt = 'FULL CAN — SET IT DOWN TO JUMP';
-        else if (this.game.messageTimer > 0) prompt = this.game.message;
+    drawRouteMarker(ctx) {
+      if (this.game.state !== 'playing') return;
+      const { can, player, elapsed, reducedMotion } = this.game;
+      const destination = nextLadder(this.game);
+      const bob = reducedMotion ? 0 : Math.sin(elapsed * 4) * 2;
+      if (destination) {
+        const { x, to } = destination;
+        const fromY = this.game.surfaceY(player.platform, x);
+        const diff = this.game.surfaceY(to, x) - fromY;
+        // The cue is on the ladder itself, clear of the player's feet.
+        ctx.save(); ctx.translate(x, fromY + Math.sign(diff) * 36 + bob);
+        ctx.scale(1, this.textScale);
+        ctx.fillStyle = INDIGO; ctx.strokeStyle = '#ffecb1'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        ctx.scale(1, Math.sign(diff));
+        ctx.strokeStyle = can.full ? '#8fe9ed' : '#ffcd4d'; ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.moveTo(-6,-1); ctx.lineTo(0,6); ctx.lineTo(6,-1);
+        ctx.moveTo(0,-7); ctx.lineTo(0,5); ctx.stroke();
+        ctx.restore();
+      } else if (!can.held && !this.game.canPickUp()) {
+        const y = this.game.surfaceY(can.platform, can.x) - 35 - can.dropLift * 34 + bob;
+        ctx.save(); ctx.translate(can.x, y); ctx.fillStyle = '#ffcf44'; ctx.strokeStyle = INDIGO; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-7,-5); ctx.lineTo(7,-5); ctx.lineTo(0,3); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
       }
-      if (prompt) {
-        ctx.save(); ctx.font='bold 13px Georgia'; ctx.textAlign='center'; ctx.textBaseline='middle';
-        const w=Math.min(390,ctx.measureText(prompt).width+28);
-        ctx.fillStyle=INDIGO; ctx.fillRect((WORLD_W-w)/2,41,w,25);
-        ctx.fillStyle=PAPER; ctx.fillText(prompt,WORLD_W/2,54,w-14);
+      if (can.fill || can.pour) {
+        const pouring = can.pour > 0;
+        const x = player.x + workFacing(this.game) * (pouring ? Math.min(player.x-12, 29) : 25);
+        const y = player.y - 18;
+        ctx.save();
+        if (!pouring) {
+          ctx.strokeStyle = '#ffedc5'; ctx.lineWidth = 1.8;
+          const ripple = reducedMotion ? .5 : (elapsed * 2) % 1;
+          ctx.globalAlpha = 1 - ripple;
+          ctx.beginPath(); ctx.ellipse(x, y+24, 7 + 13*ripple, 2.5+3*ripple, 0, 0, Math.PI*2); ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = '#4ab9d3'; ctx.strokeStyle = '#1e5264'; ctx.lineWidth = 1.1;
+        for (let i = 0; i < 4; i++) {
+          const t = (i/4 + (reducedMotion ? 0 : elapsed * 1.6)) % 1;
+          const px = pouring ? lerp(x, 27, t) : x + (t-.5)*11;
+          const py = pouring ? lerp(y-1, 121, t) - 29*Math.sin(t*Math.PI) : y+24*(1-t);
+          ctx.beginPath();
+          ctx.ellipse(px, py, 2, 3, -.4, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+        }
         ctx.restore();
       }
-      const progress = this.game.can.fill || this.game.can.pour;
+    }
+
+    drawWorldUI(ctx) {
+      const game = this.game;
+      const { can, player } = game;
+      ctx.save();
+      ctx.fillStyle = INDIGO;
+      ctx.fillRect(0,0,WORLD_W,39);
+      ctx.fillStyle = '#e6af41';
+      ctx.fillRect(0,39,WORLD_W,2);
+      ctx.save();
+      ctx.translate(0,20); ctx.scale(1,this.textScale); ctx.translate(0,-20);
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.font = '900 18px system-ui,sans-serif'; ctx.fillStyle = '#ffcf60';
+      ctx.fillText('L' + game.level, 12, 19);
+      ctx.fillStyle = '#fff0cc'; ctx.font = 'bold 18px Georgia,serif';
+      ctx.fillText(game.levelConfig().name, 48, 20, 185);
+      for (let i=0; i<CANS_PER_LEVEL; i++) {
+        const x = 247 + i*28;
+        if (i < game.levelCans) {
+          ctx.drawImage(this.stamps.canFull, x, 6, 24, 26);
+        } else {
+          ctx.save(); ctx.translate(x,6);
+          ctx.strokeStyle = '#ddcda7'; ctx.lineWidth = 1.7;
+          ctx.stroke(unfilledCan);
+          ctx.restore();
+        }
+      }
+      ctx.fillStyle = '#c3ac7f'; ctx.fillRect(341,9,1.5,21);
+      ctx.fillStyle = '#fff1cf'; ctx.textAlign = 'right';
+      ctx.font = 'bold 21px ui-monospace,Consolas,monospace';
+      ctx.fillText(formatTime(game.elapsed), 466, 20, 113);
+      ctx.restore();
+      const prompt = routePrompt(game);
+      if (prompt) {
+        ctx.fillStyle = INDIGO;
+        ctx.fillRect(0,823,WORLD_W,37);
+        ctx.fillStyle = '#e5aa40';
+        ctx.fillRect(0,821,WORLD_W,2);
+        ctx.fillStyle = game.messageTimer > 0 ? '#ffda71' : '#fff2d4';
+        ctx.save(); ctx.translate(WORLD_W/2,840); ctx.scale(1,this.textScale);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '750 18px system-ui,sans-serif';
+        ctx.fillText(prompt, 0, 0, WORLD_W-24); ctx.restore();
+      }
+      const progress = can.fill || can.pour;
       if (progress > 0) {
-        const x=p.x, y=p.y-82;
-        ctx.strokeStyle='rgba(0,0,0,.35)'; ctx.lineWidth=8; ctx.beginPath(); ctx.arc(x,y,17,-Math.PI/2,Math.PI*1.5); ctx.stroke();
-        ctx.strokeStyle=this.game.can.fill?'#70d4ef':'#ffd94e'; ctx.lineWidth=6; ctx.beginPath(); ctx.arc(x,y,17,-Math.PI/2,-Math.PI/2+Math.PI*2*progress); ctx.stroke();
+        const x=clamp(player.x+49,25,WORLD_W-25), y=player.y-57;
+        ctx.translate(x,y); ctx.scale(1,this.textScale); ctx.translate(-x,-y);
+        ctx.strokeStyle=INDIGO; ctx.lineWidth=9; ctx.beginPath(); ctx.arc(x,y,15,0,Math.PI*2); ctx.stroke();
+        ctx.strokeStyle=can.fill?'#70d4ef':'#ffd94e'; ctx.lineWidth=5;
+        ctx.beginPath(); ctx.arc(x,y,15,-Math.PI/2,-Math.PI/2+Math.PI*2*progress); ctx.stroke();
       }
-      if (this.game.scoreFlash > 0) {
-        const flash = `CAN ${Math.min(this.game.levelCans, CANS_PER_LEVEL)}/${CANS_PER_LEVEL}`;
-        ctx.save(); ctx.globalAlpha=clamp(this.game.scoreFlash/.35,0,1); ctx.font='950 32px system-ui'; ctx.textAlign='center'; ctx.fillStyle='#ffe05b'; ctx.strokeStyle='rgba(0,0,0,.55)'; ctx.lineWidth=6; ctx.strokeText(flash,WORLD_W/2,92); ctx.fillText(flash,WORLD_W/2,92); ctx.restore();
-      }
+      ctx.restore();
     }
 }

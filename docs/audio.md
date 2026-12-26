@@ -1,65 +1,67 @@
-# Soundtrack and effects
+# Original score and sound effects
 
-The game plays the full user-supplied **Karambe Village** song by falloutmule.
-Canonical asset: `src/assets/karambe-village.mp3`, copied without transcoding from
-`Karambe Village (16,85).mp3`. The track lasts approximately 4 minutes 36 seconds.
-Its byte identity and duration are recorded in `src/build-manifest.json`.
+Karambe Village Water Run uses three original instrumental recordings created
+with OpenAI Sound for this release. The music follows the pace of the routes.
+These are game compositions. They make no claim of regional authenticity.
 
-The build embeds those exact MP3 bytes as a data URL in root `index.html`.
-Playback uses one HTML audio element routed through the existing Web Audio music
-bus, avoiding a full-song PCM allocation on phones. No external asset request is
-required. The offline download contains the song as well as the game.
+| Level | Music | Tempo | In-game loop | MP3 size | Integrated level |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 · Water Run | Spring Path | 112 BPM | 64 bars · 137.143 s | 2,195,506 B | −19.7 LUFS |
+| 2 · Rocks | Stone Steps | 120 BPM | 48 bars · 96 s | 1,536,946 B | −19.7 LUFS |
+| 3 · Rocks + Snakes | The Last Ascent | 128 BPM | 48 bars · 90 s | 1,440,950 B | −19.5 LUFS |
 
-## Playback
+The opening uses lightly picked guitar, rounded mallet answers and brushed
+percussion. The rock route features a more active wooden melody. Interlocking
+plucked lines drive the final climb.
 
-- START FULL RUN, a new single-level run, and restart rewind the song to its intro.
-- The song loops when it reaches the end. Advancing to the next level continues
-  from the current position.
-- Opening the menu, completing a level, hiding the page, and pagehide pause the
-  song immediately. RESUME continues from the paused position.
-- SOUND OFF pauses music and cancels active effects. Turning sound back on and
-  resuming gameplay continues the song. Stored mute and volume preferences remain
-  under `karambe-audio-enabled` and `karambe-audio-volume`.
-- The menu's 10–100% volume slider controls the common output. Maximum gain is
-  6, followed by peak compression starting at −1 dB and a final smooth peak guard
-  capped at .95. This raises both music and
-  effects relative to the former 1.5 gain / −6 dB mix. Music remains on a separate bus so block,
-  hit, retry, and completion effects can duck it briefly.
-- Audio and the song source initialize after a gesture; page load and a muted
-  reload initialize neither. Playback failures fall back to silence and are
-  reported in diagnostics.
+## Preparing the loops
 
-Gameplay effects and the optional clicky-control cue remain locally synthesized.
-The former procedural music sequencer has been removed. Effects use a reusable
-deterministic noise buffer, never consume gameplay randomness, and have a
-48-voice limit with cleanup on completion and cancellation.
+Each stereo master was recorded at 48 kHz. Preparation applied a two-pole
+32 Hz high-pass filter and level adjustments of −0.5, −4.65 and +0.25 dB.
+Cuts use complete 4/4 bars. An equal-power join folds 13, 26 or 35 ms of the
+following bar into the beginning of the corresponding loop. Short 1.7 ms
+cosine-shaped edge ramps protect media elements with a small gap at wrap.
+The release sources are 128 kbps stereo MP3s with Xing headers.
+The build reads those finished assets directly. No audio processing tools
+or Sound connection are needed to build or play.
 
-## Integration and evidence
+The three recordings total 5,173,402 bytes before embedding. Paths, titles,
+durations and SHA-256 values are in `src/build-manifest.json`.
+The previous recording by falloutmule remains intact in
+`src/assets/karambe-village.mp3` as source history. The current build omits it.
 
-`SoundBank.startMusic(restart)` owns new-run versus continuation behavior.
-`tick(dt, { playing, level })` synchronizes playback with gameplay; `stopAll()`
-pauses the song and cancels effects. `unlock()` creates/resumes the context in
-gesture paths. No music timers are required.
+## Playback and controls
 
-Diagnostics include `soundtrackStarts`, `soundtrackPlaying`, `soundtrackTime`,
-`soundtrackDuration`, and `soundtrackError`, alongside the existing effect and
-context counters. An advancing media clock proves playback timing; the focused
-soundtrack test also measures nonzero signal at the actual master output.
+- Each new level or run starts the corresponding track from the beginning.
+  A retry leaves the track and stopwatch running.
+- Menus, level completion, blur, page hiding and navigation stop playback.
+  Resume continues at the saved position on that route.
+- **Sound** is the master switch. **Music** lets players hear effects alone.
+  **Volume** controls the shared output from 10 to 100 percent. The settings
+  survive reload when browser storage is available.
+- Neither page load nor a muted start creates an AudioContext. One audio
+  element streams the active data URL through one Web Audio media source.
+  Old play promises cannot interfere with a newly selected track.
+- The effects bus includes short movement, water, impact, menu and control
+  sounds. A seeded noise buffer is independent of gameplay. Hit, block and
+  retry cues briefly lower the music.
+- Master gain reaches 6 at 100 percent. A compressor starts at −1 dB and a
+  smooth final limiter bounds sample magnitude at 0.95.
 
-`npm run test:soundtrack` checks exact asset bytes/hash, decoded duration, audio
-output, pause/resume, mute/volume, new-run reset, level continuation, the actual
-end-to-intro loop, pagehide, interrupted play recovery, and the downloaded file
-with networking disabled. Live Pages verification confirms exact artifact bytes
-and that the full embedded song starts and pauses on the published phone page.
-These checks verify browser behavior, not subjective speaker balance on Samsung.
-The full stereo song is also rendered through both the former and current output
-paths to measure the increase in RMS level and check every sample for clipping.
-Concurrent control, hit, and completion effects are sampled through the live output.
-Build `karambe-soundtrack2` measures a 5.06 dB full-track RMS increase compared
-with the same song through the former gain/limiter settings. The maximum measured
-sample is .95, with zero samples at or beyond digital full scale.
+## Evidence
 
-This card guards Hermes failure modes A–G and P–T through standalone/parity,
-network, lifecycle, audio-output, release, and deployment checks. Mobile layout
-and controls remain covered by their existing lanes; custom control editing is
-outside this card.
+`npm run test:soundtrack` verifies all three file digests, the mapping of levels
+to recordings, actual loop wraps, seek and resume behavior, effects-only play,
+muted starts, gesture gating, and rapid source changes. It downloads the
+standalone HTML and plays each track in Chrome with networking disabled.
+
+The test samples the live graph with effects and renders every stereo frame
+through the same gain, compressor and peak guard in a test-only offline
+context. At maximum volume, the three renders measured approximately 0.313,
+0.380 and 0.379 RMS. Each peaked at 0.95 with zero samples at or beyond full
+scale. These measurements describe digital output. Speaker balance and feel
+still need a physical Samsung check.
+
+The Pages gate checks the served artifact byte-for-byte and identifies each
+playing media source by digest. The first track runs in the fresh public game.
+Levels two and three use the isolated public Dev Menu for verification.

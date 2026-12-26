@@ -1,4 +1,17 @@
-# Completion card
+# Illustrated release and original score
+
+- [x] Resolve the missing bridge, spring overshoot and backtracking failures.
+- [x] Match the illustrated menu, terrain, equipment, HUD and nine-can ending.
+- [x] Add three original looping pieces and independent music and master switches.
+- [x] Verify nine sequential deliveries, release unlock, offline controls and live play.
+- [x] Complete [three independent reviews](docs/release-review.md) and retest the final cue.
+- [x] Add an exact live check for the artwork and all three playing track digests.
+
+The [current verification record](docs/verification.md) distinguishes the
+browser results from remaining Samsung hardware acceptance. Earlier cards
+below record the evolution of the game and its audio.
+
+## Original completion card
 
 - [x] Inventory authoritative V0.9 and run baseline in Chrome.
 - [x] Fetch and inspect current SFHS origin/main without editing shared source.
@@ -10,7 +23,7 @@
 - [x] Build parity, controls/gameplay browser proof, standalone/offline and visual checks.
 - [x] Commit dedicated repository; publish and verify exact GitHub Pages artifact.
 - [x] Replace overlapping control handlers with one authoritative SFHS contact path.
-- [x] Make Level Select immediate and collapse release/testing to one artifact.
+- [x] Keep immediate access in the Dev Menu. Release unlocks after a sequential full clear.
 - [x] Add an exact-byte offline download flow and refresh the procedural score.
 
 Physical Android Chrome acceptance of the neutral touch surfaces, downloaded file,
@@ -18,7 +31,7 @@ and revised speaker mix remains pending user testing. This card guards
 Hermes failure modes A–N and P–T; custom control editing (O) is out of scope.
 ZIP history and private phone references remain outside published repository.
 
-## Supplied soundtrack
+## Prior supplied soundtrack
 
 - [x] Identify the supplied full Karambe Village MP3 and preserve its exact bytes.
 - [x] Embed it in the standalone HTML; retain effects, volume, mute, and control feedback.

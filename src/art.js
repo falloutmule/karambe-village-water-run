@@ -1,5 +1,8 @@
-import heroUrl from './assets/poster-hero.webp';
+import heroUrl from './assets/cover.webp';
+import homecomingUrl from './assets/homecoming.webp';
 import landscapeUrl from './assets/landscape.webp';
+import terraceUrl from './assets/terraces.webp';
+import landmarkUrl from './assets/landmarks.webp';
 import titleUrl from './assets/title.svg';
 import playerUrl from './assets/player-poses.webp';
 import chimpUrl from './assets/chimp-poses.webp';
@@ -41,7 +44,7 @@ export function decorateControls() {
 
 // All URLs are inlined by the build. Decode once, with a playable fallback on failure.
 export function loadArtPack() {
-  const pack = { landscape: null, playerFrames: null, chimpFrames: null, failures: [], ready: null };
+  const pack = { landscape: null, landmarks: null, terraces: null, playerFrames: null, chimpFrames: null, failures: [], ready: null };
   document.documentElement.dataset.artState = 'loading';
   async function decode(key, url, image = new Image()) {
     image.decoding = 'async';
@@ -60,8 +63,11 @@ export function loadArtPack() {
   }
   pack.ready = Promise.all([
     decode('hero', heroUrl, document.getElementById('posterHero')),
+    decode('homecoming', homecomingUrl, document.getElementById('homecoming')),
     decode('title', titleUrl, document.getElementById('posterLogo')),
     decode('landscape', landscapeUrl).then(image => { pack.landscape = image; }),
+    decode('landmarks', landmarkUrl).then(image => { pack.landmarks = image; }),
+    decode('terraces', terraceUrl).then(image => { pack.terraces = image; }),
     actors('playerFrames', playerUrl, actorLayout.player),
     actors('chimpFrames', chimpUrl, actorLayout.chimp)
   ]).then(() => {

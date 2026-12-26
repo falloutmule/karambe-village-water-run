@@ -36,4 +36,5 @@ await new Promise(r=>setTimeout(r,450));
 return results;
 });
 console.log(JSON.stringify(proof));fs.writeFileSync('test-results/hazard-route.json',JSON.stringify(proof,null,2));await b.close();
-if(proof.some(x=>!x.complete)||proof[0].elapsed!==proof[2].elapsed||proof[1].elapsed!==proof[3].elapsed)process.exitCode=1;
+if(proof.some(x=>!x.complete||x.retries!==0||x.rocksBlocked===0||(x.level===3&&x.snakesSquashed===0))||
+   proof[0].elapsed!==proof[2].elapsed||proof[1].elapsed!==proof[3].elapsed)process.exitCode=1;

@@ -12,8 +12,10 @@
     "test:soundtrack": "node tests/soundtrack.mjs",
     "test:art": "node tests/art.mjs",
     "test:routes": "node tests/hazard-route.mjs",
+    "test:campaign": "node tests/campaign.mjs",
+    "test:live-play": "node tests/live-play.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test:all": "npm run typecheck && npm run build:check && npm test && npm run test:controls && npm run test:release && npm run test:soundtrack && npm run test:routes && npm run test:art"
+    "test:all": "npm run typecheck && npm run build:check && npm test && npm run test:controls && npm run test:release && npm run test:soundtrack && npm run test:routes && npm run test:campaign && npm run test:live-play && npm run test:art"
   },
   "devDependencies": {
     "esbuild": "0.25.9",

@@ -3,6 +3,7 @@ const BEST_TOTAL_KEY = 'karambe-water-run-best-total';
 const FULL_RUN_UNLOCK_KEY = 'karambe-water-run-full-clear';
 
 const validTime = (value) => {
+  if (typeof value !== 'number' && typeof value !== 'string') return 0;
   const time = Number(value);
   return Number.isFinite(time) && time >= 0 ? time : 0;
 };
@@ -25,8 +26,8 @@ export function createRecordStore(enabled, levelCount) {
   };
 
   const write = (key, value) => {
-    if (!enabled) return;
-    try { localStorage.setItem(key, value); } catch {}
+    if (!enabled) return false;
+    try { localStorage.setItem(key, value); return true; } catch { return false; }
   };
 
   return {

@@ -1,5 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 355 78"><g fill="none" stroke="#b65f3b" stroke-width="10" stroke-linejoin="bevel" stroke-linecap="square" transform="translate(7 2)">
-<path d="M5 9V63M37 9L7 37 39 63"/><path d="M52 63L71 9 91 63M59 43H83"/><path d="M106 63V9H124Q146 9 142 25Q140 37 108 36M125 36L145 63"/><path d="M159 63L178 9 198 63M166 43H190"/><path d="M212 63V9L230 36 247 9V63"/><path d="M264 63V9H282Q304 9 300 23Q299 33 267 34H284Q305 35 301 51Q300 64 264 63"/><path d="M341 9H317V63H343M317 35H337"/>
-</g><g fill="none" stroke="#253e53" stroke-width="9" stroke-linejoin="bevel" stroke-linecap="square" transform="translate(5 0)">
-<path d="M5 9V63M37 9L7 37 39 63"/><path d="M52 63L71 9 91 63M59 43H83"/><path d="M106 63V9H124Q146 9 142 25Q140 37 108 36M125 36L145 63"/><path d="M159 63L178 9 198 63M166 43H190"/><path d="M212 63V9L230 36 247 9V63"/><path d="M264 63V9H282Q304 9 300 23Q299 33 267 34H284Q305 35 301 51Q300 64 264 63"/><path d="M341 9H317V63H343M317 35H337"/>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 476 96" role="img" aria-label="Karambe">
+  <defs>
+    <g id="letters" fill-rule="evenodd">
+      <path d="M3 7 21 5 21 37 43 4 64 5 36 43 64 84 42 85 21 52 22 84 3 85Z"/>
+      <path d="M65 84 86 6 109 5 129 84 110 85 107 70 86 70 83 84ZM89 55 104 55 97 23Z"/>
+      <path d="M133 84 134 5 166 5Q191 6 190 29 190 43 175 49L195 84 174 85 158 54 152 54 152 84ZM152 20 152 40 161 40Q172 40 172 29 172 19 162 20Z"/>
+      <path d="M195 84 216 5 239 4 260 85 241 84 237 69 216 70 213 85ZM219 55 234 55 227 23Z"/>
+      <path d="M265 85 265 5 284 5 300 40 316 5 335 4 335 85 317 84 318 36 304 69 295 69 282 37 283 85Z"/>
+      <path d="M344 84 343 5 374 5Q399 5 399 26 399 39 388 43 403 47 402 63 401 84 377 84ZM362 19 362 37 371 37Q381 37 381 28 381 19 371 19ZM362 51 362 70 373 70Q384 70 384 60 384 51 373 51Z"/>
+      <path d="M410 85 410 5 464 4 463 21 429 21 429 36 458 36 458 52 429 52 429 68 465 67 465 84Z"/>
+    </g>
+  </defs>
+  <use href="#letters" x="4" y="5" fill="#b45028"/>
+  <use href="#letters" fill="#203d50"/>
+  <path fill="#f9e6ba" d="M6 11l1 29 1-31 11-1zM89 9l-8 33 10-32 11-2zM138 10l-1 30 3-29 18-3zM219 9l-6 27 8-26 10-2zM269 10l1 36 1-35 8-3zM348 9l-1 27 3-26 18-2zM414 10l1 36 1-35 31-3z"/>
+</svg>

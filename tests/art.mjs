@@ -11,9 +11,13 @@ fs.mkdirSync(root, { recursive:true });
 const html = fs.readFileSync('index.html','utf8');
 const landscape = `data:image/webp;base64,${fs.readFileSync('src/assets/landscape.webp').toString('base64')}`;
 assert.ok(html.includes(landscape), 'actual landscape embedded in artifact');
-const hero = `data:image/webp;base64,${fs.readFileSync('src/assets/poster-hero.webp').toString('base64')}`;
+const hero = `data:image/webp;base64,${fs.readFileSync('src/assets/cover.webp').toString('base64')}`;
+for(const name of ['cover','homecoming','landmarks','terraces']) {
+  assert.ok(html.includes(fs.readFileSync(`src/assets/${name}.webp`).toString('base64')), name+' is embedded');
+}
 let degraded = html.replace(landscape,'data:image/webp;base64,AAAA').replace(hero,'data:image/webp;base64,AAAA');
 for(const name of ['player','chimp']) degraded=degraded.replace(`data:image/webp;base64,${fs.readFileSync(`src/assets/${name}-poses.webp`).toString('base64')}`,'data:image/webp;base64,AAAA');
+for(const name of ['homecoming','landmarks','terraces']) degraded=degraded.replace(`data:image/webp;base64,${fs.readFileSync(`src/assets/${name}.webp`).toString('base64')}`,'data:image/webp;base64,AAAA');
 const server = http.createServer((request,response) => {
   response.writeHead(200,{'content-type':'text/html'});
   response.end(request.url.startsWith('/degraded') ? degraded : html);
@@ -24,8 +28,8 @@ const browser = await chromium.launch({channel:'chrome',headless:true});
 const contexts=[], checks=[], errors=[], external=[];
 const check = (condition,name) => { assert.ok(condition,name); checks.push(name); };
 const proof={build:manifest.buildId,checks,errors,external,viewports:[]};
-async function session(width=390,height=844,deviceScaleFactor=1) {
-  const context=await browser.newContext({viewport:{width,height},deviceScaleFactor,isMobile:true,hasTouch:true});
+async function session(width=390,height=844,deviceScaleFactor=1,mobile=true) {
+  const context=await browser.newContext({viewport:{width,height},deviceScaleFactor,isMobile:mobile,hasTouch:mobile});
   contexts.push(context);
   await context.addInitScript(() => {
     window.requestAnimationFrame=()=>0;
@@ -44,6 +48,15 @@ async function ready(page, state='ready') {
 }
 try {
   const {page}=await session();
+  await page.goto(`${base}/?dev=1`); await ready(page);
+  await page.locator('#primaryBtn').tap();
+  await page.evaluate(()=>CR.game.render());
+  await page.screenshot({path:`${root}/standard-390.png`});
+  const surfaces=await page.evaluate(()=>[...document.querySelectorAll('.sfhs-mobile-control.control')].map(el=>{
+    const style=getComputedStyle(el);
+    return {color:style.backgroundColor,radius:parseFloat(style.borderTopLeftRadius)};
+  }));
+  check(surfaces.length===4 && new Set(surfaces.map(s=>s.color)).size===3 && surfaces.every(s=>s.radius<20),'normal controls retain the distinct movement, CAN and JUMP artwork');
   for (const [width,height] of [[320,568],[390,844],[412,915],[960,900]]) {
     await page.setViewportSize({width,height});
     await page.goto(`${base}/?dev=1&clicky=1`);
@@ -58,12 +71,29 @@ try {
     check(!result.overflow && result.primary.top>=0 && result.primary.bottom<=height && result.primary.height>=44,`${width}: primary action is visible with no horizontal overflow`);
     check(result.boxes.every(b=>b.width>=44&&b.height>=44&&b.x>=0&&b.y>=0&&b.x+b.width<=width+1&&b.y+b.height<=height+1),`${width}: accepted touch surfaces remain in bounds`);
     check(await page.locator('.control-icon').count()===5,`${width}: custom control and menu icons mounted`);
+    check((await page.evaluate(()=>new Set([...document.querySelectorAll('.sfhs-mobile-control.control')].map(el=>getComputedStyle(el,'::after').backgroundColor)).size))===3,`${width}: clicky faces preserve distinct action colors`);
     await page.screenshot({path:`${root}/menu-${width}.png`});
     await page.locator('#primaryBtn').click();
     await page.evaluate(()=>CR.game.render());
     await page.screenshot({path:`${root}/game-${width}.png`});
     check(await page.evaluate(()=>CR.runFullSelfCheck().pass),`${width}: artwork render does not mutate gameplay`);
     proof.viewports.push({width,height,...result});
+  }
+  const desktop=await session(1280,720,1,false);
+  for (const [width,height] of [[1280,720],[960,900]]) {
+    await desktop.page.setViewportSize({width,height});
+    await desktop.page.goto(`${base}/?dev=1`); await ready(desktop.page);
+    await desktop.page.locator('#primaryBtn').click();
+    await desktop.page.evaluate(()=>CR.game.render());
+    const layout=await desktop.page.evaluate(()=>{
+      const board=document.getElementById('game').getBoundingClientRect();
+      const title=document.getElementById('footerTitle');
+      return {fine:matchMedia('(pointer:fine)').matches,aspect:board.width/board.height,
+        center:board.x+board.width/2, titleFits:title.scrollWidth<=title.clientWidth};
+    });
+    check(layout.fine && Math.abs(layout.center-width/2)<1 && layout.aspect>.54 && layout.aspect<.62,`${width}: mouse display keeps a centered portrait board`);
+    check(layout.titleFits,`${width}: desktop game title fits the board`);
+    await desktop.page.screenshot({path:`${root}/desktop-${width}.png`});
   }
   await page.setViewportSize({width:390,height:844});
   await page.goto(`${base}/?dev=1&clicky=1`); await ready(page);
@@ -159,7 +189,16 @@ try {
   await page.evaluate(()=> { const game=CR.game; game.startLevel(1); game.elapsed=82.5; game.canSplits=[27,26,29.5]; game.levelCans=3; game.completeLevel(); });
   await page.waitForFunction(()=>CR.game.state==='singleComplete',null,{polling:50});
   await page.screenshot({path:`${root}/level-clear.png`});
-  await page.evaluate(()=> { CR.game.start(); CR.game.showOverlay('over'); });
+  await page.evaluate(()=> {
+    const game=CR.game;
+    game.start();
+    game.level=3; game.levelCans=3; game.score=9;
+    game.levelResults=[{level:1,time:82.5},{level:2,time:88.2},{level:3,time:97.4}];
+    game.totalTime=game.bestTotal=268.1;
+    game.stats={rocks:28,snakes:5,retries:2};
+    game.state='over'; game.render(); game.showOverlay('over');
+  });
+  check(await page.locator('#homecoming').isVisible(),'final results show the illustrated homecoming');
   await page.screenshot({path:`${root}/results.png`});
   await page.goto(base); await page.waitForFunction(()=>document.documentElement.dataset.artState==='ready',null,{polling:50});
   await page.screenshot({path:`${root}/release-menu-390.png`});
@@ -207,6 +246,7 @@ try {
     });
     return {
       backgroundWidth: art.landscape.naturalWidth, backgroundHeight: art.landscape.naturalHeight,
+      sceneryBytes: [art.landmarks,art.terraces].reduce((sum,image)=>sum+image.naturalWidth*image.naturalHeight*4,0),
       stampBytes: Object.values(stamps).reduce((sum, image) => sum + image.width * image.height * 4, 0),
       actorSheetBytes: sheets.reduce((sum, image) => sum + image.naturalWidth * image.naturalHeight * 4, 0),
       sheetSizes: sheets.map(image => [image.naturalWidth, image.naturalHeight]),
@@ -218,7 +258,7 @@ try {
   });
   const images=await page.evaluate(()=> [...document.images].map(i=>({width:i.naturalWidth,height:i.naturalHeight})));
   const backgroundBytes=measurements.backgroundWidth*measurements.backgroundHeight*4;
-  const decodedBytes=images.reduce((sum,i)=>sum+i.width*i.height*4,backgroundBytes+measurements.stampBytes+measurements.actorSheetBytes);
+  const decodedBytes=images.reduce((sum,i)=>sum+i.width*i.height*4,backgroundBytes+measurements.sceneryBytes+measurements.stampBytes+measurements.actorSheetBytes);
   const playerPoseNames = ['idle','walkA','walkB','carry','carryA','carryB','work','block','climb','jump','carryJump','climbB'];
   const chimpPoseNames = ['idle','windup','recover'];
   check(measurements.playerFrames.length === playerPoseNames.length && playerPoseNames.every(name => measurements.playerFrames.includes(name)) &&
@@ -271,8 +311,8 @@ try {
   fs.writeFileSync(`${root}/actor-details.png`,Buffer.from(details.split(',')[1],'base64'));
   // Contact sheets are presentation artifacts; game verification above uses the HTTP release.
   const gallery=await browser.newPage({viewport:{width:800,height:890},deviceScaleFactor:1});
-  const beforeGame='test-results/actors1/game-390.png';
-  for (const [kind,before,after] of [['game',beforeGame,`${root}/game-390.png`],['menu','test-results/poster1/before-menu.png',`${root}/release-menu-390.png`]]) {
+  const beforeGame='test-results/actors2/game-390.png';
+  for (const [kind,before,after] of [['game',beforeGame,`${root}/game-390.png`],['menu','test-results/actors2/release-menu-390.png',`${root}/release-menu-390.png`]]) {
     if (!fs.existsSync(before)) continue; // Historical comparison is optional on a fresh CI clone.
     const uri=file=>`data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
     await gallery.setContent(`<body style="margin:0;background:#253e53;color:#f2e5c5;font:16px Georgia;display:flex;gap:8px;padding:6px"><div style="width:390px"><p style="height:20px;margin:6px">Before</p><img style="width:390px;height:844px;object-fit:contain" src="${uri(before)}"></div><div style="width:390px"><p style="height:20px;margin:6px">After</p><img style="width:390px;height:844px;object-fit:contain" src="${uri(after)}"></div></body>`);

@@ -27,10 +27,58 @@ const checks=await page.evaluate(async()=>{
  place(0,200);g.forceDropCan();g.jump();tick();ok('drop full can then jump',!g.player.grounded&&!g.can.held);
  tick(130);g.tapCan();ok('retrieve full can after landing',g.can.held&&g.can.full);
  restart();place(5,70);g.beginCanAction();tick(160);ok('hold fills',g.can.full);g.endCanAction();
+ restart();place(5,198);g.input.left=true;tick(280);
+ ok('holding LEFT waits for the first fill at the spring',g.player.platform===5&&!g.player.climbing&&g.canContext()==='fill');
+ g.beginCanAction();tick(168);ok('filled can unlocks the return climb on the same hold',g.can.full&&g.player.climbing?.to===4);
+ tick(160);g.input.left=false;g.endCanAction();tick(3);
+ ok('releasing after a ladder allows an intentional reversal',g.player.platform===4&&!g.player.connectorLock);
+ g.input.left=true;tick(1);ok('backtracking works without taking a run-up',g.player.climbing?.to===5);
+ restart();place(5,35);g.can.held=false;g.tryConnector(-1);ok('unladen runner can recover a can on the long route',g.player.climbing?.to===4);
+ // Observe the drawn marker separately from the connector actually taken.
+ const markerX=()=>{
+   const ctx=document.createElement('canvas').getContext('2d');
+   let x=null;
+   const arc=ctx.arc.bind(ctx);
+   ctx.arc=(cx,cy,...args)=>{x=ctx.getTransform().transformPoint({x:cx,y:cy}).x;arc(cx,cy,...args);};
+   g.renderer.drawRouteMarker(ctx);
+   return x;
+ };
+ restart();place(1,203.64);g.player.vx=-200;g.input.left=true;
+ ok('short ladder is marked on the ordinary approach',markerX()===75);
+ g.jump();tick();
+ for(let i=0;i<140&&!g.player.grounded&&!g.player.climbing;i++)tick();
+ ok('jumping past the shortcut marks the remaining left ladder',g.player.grounded&&g.player.platform===1&&g.player.x>28&&g.player.x<72&&markerX()===25,{x:g.player.x,marker:markerX()});
+ tick(12);ok('continuing left takes the marked bypass',g.player.climbing?.to===3&&g.player.climbing.x===25);
+ restart();g.can.full=true;
  place(5,420);g.tryConnector(1);ok('full bottom shortcut forbidden',!g.player.climbing);
  place(2,190);g.player.facing=1;g.input.right=true;tick(40);ok('full walkway blocked',g.player.x<=191);g.input.right=false;
- restart();place(2,250);g.triggerBridge();ok('bridge warns',g.bridge.state==='warning');const version=g.attemptVersion;tick(100);ok('bridge failure immediate current-can retry',g.attemptVersion>version&&g.player.platform===0&&g.can.held&&!g.can.full&&!g.respawning);
+ restart();place(2,250);g.triggerBridge();ok('bridge warns',g.bridge.state==='warning');const version=g.attemptVersion;tick(100);ok('bridge failure immediate current-can retry',g.attemptVersion>version&&g.player.platform===0&&g.can.held&&!g.can.full&&g.state==='playing');
  restart();g.triggerBridge();tick(100);ok('walkway collapses away from player',g.bridge.state==='collapsed');tick(600);ok('walkway respawns',g.bridge.state==='solid');
+ // The warning can expire while safely off the bridge. Walking back must
+ // remove ground support, even if the planks start rebuilding underneath.
+ for(const state of ['collapsed','rebuilding']){
+   restart();place(2,210);g.input.left=true;tick(28);g.input.left=false;tick(80);
+   ok('backed away before collapse '+state,g.bridge.state==='collapsed'&&g.player.x<205&&g.levelRetries===0);
+   if(state==='rebuilding'){while(g.bridge.state==='collapsed')tick();}
+   g.levelCans=1;const priorTime=g.elapsed;const before=g.attemptVersion;
+   g.input.right=true;tick(41);
+   ok('no invisible ground '+state,g.player.x>205&&!g.player.grounded);
+   tick(88);
+   ok('single retry after stepping into gap '+state,g.attemptVersion===before+1&&g.stats.falls===1&&g.levelRetries===1&&g.levelCans===1&&g.elapsed>priorTime&&g.player.platform===0);
+ }
+ restart();place(2,154);g.collapseBridge();g.input.right=true;tick(26);g.jump();tick(106);
+ ok('a running jump crosses the missing bridge',g.player.platform===2&&g.player.x>315&&g.player.grounded&&!g.levelRetries);
+ restart();place(2,176);g.collapseBridge();tick(575);g.input.right=true;tick(106);
+ ok('restored boards can be crossed on foot',g.player.platform===2&&g.player.x>315&&g.player.grounded&&!g.levelRetries);
+ restart();place(2,205);g.collapseBridge();g.bridge.timer=.02;g.input.right=true;tick(24);
+ g.bridge.timer=.01;tick(24);
+ ok('rebuild cannot lift a falling player back onto the bridge',g.levelRetries===1&&g.player.platform===0);
+ restart();place(0,220);g.tapCan();g.can.x=259;
+ ok('pickup prompt respects exact distance',!g.canPickUp());g.can.x=258;g.player.grounded=false;
+ ok('pickup prompt excludes airborne player',!g.canPickUp());g.player.grounded=true;
+ ok('valid grounded pickup',g.canPickUp());g.tapCan();ok('held can is not a pickup',!g.canPickUp()&&g.can.held);
+ restart();g.completeLevel();restart(2);await new Promise(r=>setTimeout(r,450));
+ ok('stale completion cannot replace another run',g.level===2&&g.state==='playing'&&!g.levelResults.length);
  restart(3);place(1,220);g.can.full=true;g.player.facing=1;g.snakes[0].x=250;g.forceDropCan();ok('full can crushes snake',g.snakes[0].squashed);const delay=g.snakes[0].respawnDelay;g.snakes[0].respawn=.01;g.updateSnakes(.02);ok('snake respawns on deterministic schedule',!g.snakes[0].squashed&&g.snakes[0].x===g.snakes[0].startX&&g.snakes[0].cooldown===.8,delay);
  restart(3);const snake=g.snakes[0];place(1,snake.x);g.player.grounded=false;g.player.vy=100;g.player.prevY=g.surfaceY(1,snake.x)-25;g.player.y=g.surfaceY(1,snake.x)-15;g.checkSnakeCollisions();ok('empty can descending stomp',snake.squashed&&g.player.vy<0);
  restart(3);place(1,g.snakes[0].x);g.checkSnakeCollisions();ok('snake side contact retries',g.levelRetries===1&&g.player.platform===0);

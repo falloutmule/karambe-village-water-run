@@ -8,12 +8,26 @@ import { chromium } from 'playwright';
 
 const html = fs.readFileSync('index.html');
 const manifest = JSON.parse(fs.readFileSync('src/build-manifest.json', 'utf8'));
-const original = fs.readFileSync(manifest.soundtrack.path);
-const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const embedded = html.toString().match(/data:audio\/mpeg;base64,([A-Za-z0-9+/=]+)/);
-assert.ok(embedded, 'artifact contains an embedded MP3');
-assert.ok(Buffer.from(embedded[1], 'base64').equals(original), 'artifact embeds the exact full supplied MP3 bytes');
-assert.equal(hash(original), manifest.soundtrack.sha256, 'supplied track matches the source manifest');
+const tracks = manifest.soundtrack.tracks;
+const root = path.resolve('test-results', manifest.buildId.replace(/^karambe-/, ''), 'soundtrack');
+fs.mkdirSync(root, { recursive: true });
+const checks = [], errors = [], unexpected = [];
+const proof = { build: manifest.buildId, checks, errors, unexpected, routes: [], offline: [] };
+function check(value, name) {
+  assert.ok(value, name);
+  checks.push(name);
+}
+
+const embedded = [...html.toString().matchAll(/data:audio\/mpeg;base64,([A-Za-z0-9+/=]+)/g)]
+  .map(match => Buffer.from(match[1], 'base64'));
+assert.deepEqual(tracks.map(track => track.level), [1, 2, 3]);
+assert.equal(embedded.length, 3);
+assert.equal(new Set(tracks.map(track => track.sha256)).size, 3);
+for (const track of tracks) {
+  const original = fs.readFileSync(track.path);
+  assert.equal(crypto.createHash('sha256').update(original).digest('hex'), track.sha256);
+  check(embedded.some(bytes => bytes.equals(original)), track.title + ' matches its source and manifest');
+}
 
 const server = http.createServer((request, response) => {
   if (!['/', '/index.html'].includes(new URL(request.url, 'http://localhost').pathname)) {
@@ -23,23 +37,27 @@ const server = http.createServer((request, response) => {
   response.end(html);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+const base = 'http://127.0.0.1:' + server.address().port;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-const checks = ['exact embedded MP3 and manifest hash'];
-const errors = [], unexpected = [];
-const proof = { track: manifest.soundtrack, checks, modes: [], errors, unexpected };
-const contexts = [];
-const check = (value, name) => { assert.ok(value, name); checks.push(name); };
 
 async function session() {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, acceptDownloads: true });
-  contexts.push(context);
   await context.addInitScript(() => {
-    window.__audioCreated = 0;
-    window.__vibrations = 0;
+    const counts = window.__audioCounts = { contexts: 0, sources: 0, loads: 0, vibrations: 0 };
     const Native = window.AudioContext;
-    if (Native) window.AudioContext = new Proxy(Native, { construct(target, args) { window.__audioCreated++; return Reflect.construct(target, args); } });
-    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: () => { window.__vibrations++; return true; } });
+    const createSource = Native.prototype.createMediaElementSource;
+    Native.prototype.createMediaElementSource = function (...args) {
+      counts.sources++;
+      return createSource.apply(this, args);
+    };
+    window.AudioContext = new Proxy(Native, { construct(target, args) {
+      counts.contexts++;
+      return Reflect.construct(target, args);
+    } });
+    document.addEventListener('loadstart', event => {
+      if (event.target.id === 'soundtrack') counts.loads++;
+    }, true);
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: () => { counts.vibrations++; return true; } });
   });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
@@ -51,173 +69,287 @@ async function session() {
 }
 
 async function songState(page) {
-  return page.locator('#soundtrack').evaluate(song => ({ paused: song.paused, time: song.currentTime, duration: song.duration, loop: song.loop, error: song.error?.code ?? null }));
+  return page.locator('#soundtrack').evaluate(song => ({
+    paused: song.paused, time: song.currentTime, duration: song.duration, loop: song.loop,
+    error: song.error?.code ?? null, counts: window.__audioCounts
+  }));
 }
 
 async function waitPlaying(page, after = 0) {
   await page.waitForFunction(time => {
     const song = document.getElementById('soundtrack');
-    return !song.paused && song.currentTime > time && song.readyState >= 2;
+    return !song.paused && !song.seeking && song.currentTime > time && song.readyState >= 2;
   }, after);
+}
+
+async function checkPlaying(page, track, mode) {
+  await waitPlaying(page);
+  const state = await songState(page);
+  const sha256 = await page.locator('#soundtrack').evaluate(async song => {
+    if (!song.currentSrc.startsWith('data:audio/mpeg;base64,')) return '';
+    const raw = atob(song.currentSrc.split(',')[1]);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+  });
+  check(sha256 === track.sha256 && Math.abs(state.duration - track.durationSeconds) < .15 &&
+    state.loop && state.error === null, mode + ' plays complete ' + track.title);
+  check(state.counts.contexts === 1 && state.counts.sources === 1 && state.counts.vibrations === 0 &&
+    await page.locator('audio').count() === 1, mode + ' has one player and audio graph for level ' + track.level);
+  return { ...state, sha256 };
+}
+
+async function checkWrap(page, track) {
+  // Observe the seek at the end before accepting a return to the opening.
+  const nearEnd = await page.locator('#soundtrack').evaluate(song => new Promise(resolve => {
+    song.addEventListener('seeked', () => resolve(song.currentTime), { once: true });
+    song.currentTime = song.duration - .65;
+  }));
+  assert.ok(nearEnd > track.durationSeconds - 1);
+  await page.waitForFunction(() => {
+    const song = document.getElementById('soundtrack');
+    return !song.seeking && !song.paused && song.currentTime > 0 && song.currentTime < 3;
+  }, null, { timeout: 8000 });
+  const looped = await songState(page);
+  check(looped.time < 3 && !looped.error && !looped.paused, track.title + ' wraps and continues playing');
+  return { nearEnd, looped };
+}
+
+// Sample the actual post-limiter graph. The analyser has no audible return.
+async function sampleOutput(effects = false) {
+  const sound = CR.game.sound;
+  const analyser = sound.ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  sound.peakGuard.connect(analyser);
+  const before = sound.diagnostics.sfxVoices;
+  if (effects) { sound.controlPress(); sound.hit(); sound.clear(); }
+  let sum = 0, peak = 0;
+  const data = new Float32Array(analyser.fftSize);
+  const count = effects ? 32 : 12;
+  for (let i = 0; i < count; i++) {
+    await new Promise(resolve => setTimeout(resolve, 12));
+    analyser.getFloatTimeDomainData(data);
+    for (const sample of data) {
+      sum += sample * sample;
+      peak = Math.max(peak, Math.abs(sample));
+    }
+  }
+  sound.peakGuard.disconnect(analyser);
+  return { rms: Math.sqrt(sum / (count * data.length)), peak, voicesScheduled: sound.diagnostics.sfxVoices - before };
+}
+
+// Decode and render each complete recording separately. No runtime paths
+// decode an entire track, and only scalar measurements leave the browser.
+async function measureStereo() {
+  const sound = CR.game.sound;
+  const raw = atob(sound.soundtrack.currentSrc.split(',')[1]);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const decoder = new OfflineAudioContext(2, 1, sound.ctx.sampleRate);
+  const track = await decoder.decodeAudioData(bytes.buffer);
+  function levels(buffer) {
+    let peak = 0, clipped = 0;
+    const channels = [];
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const data = buffer.getChannelData(channel);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const sample = data[i];
+        sum += sample * sample;
+        peak = Math.max(peak, Math.abs(sample));
+        if (Math.abs(sample) >= 1) clipped++;
+      }
+      channels.push(Math.sqrt(sum / data.length));
+    }
+    const rms = Math.sqrt(channels.reduce((sum, value) => sum + value * value, 0) / channels.length);
+    return { rms, channels, peak, clipped };
+  }
+  async function render(gain, threshold, guard) {
+    const context = new OfflineAudioContext(track.numberOfChannels, track.length, track.sampleRate);
+    const source = context.createBufferSource();
+    const music = context.createGain(), master = context.createGain(), limiter = context.createDynamicsCompressor();
+    source.buffer = track;
+    music.gain.value = sound.musicBus.gain.value;
+    master.gain.value = gain;
+    limiter.threshold.value = threshold;
+    for (const key of ['knee', 'ratio', 'attack', 'release']) limiter[key].value = sound.limiter[key].value;
+    source.connect(music).connect(master).connect(limiter);
+    if (guard) {
+      const peakGuard = context.createWaveShaper();
+      peakGuard.curve = sound.peakGuard.curve;
+      limiter.connect(peakGuard).connect(context.destination);
+    } else limiter.connect(context.destination);
+    source.start();
+    return levels(await context.startRendering());
+  }
+  const previous = await render(1.5, -6, false);
+  const maximum = await render(sound.master.gain.value, sound.limiter.threshold.value, true);
+  return { duration: track.duration, source: levels(track), previous, maximum,
+    gain: sound.master.gain.value, increaseDb: 20 * Math.log10(maximum.rms / previous.rms) };
 }
 
 try {
   const { page, context } = await session();
-  await page.goto(`${base}/?dev=1&clicky=1`);
-  check(await page.evaluate(() => window.__audioCreated === 0 && !document.getElementById('soundtrack').hasAttribute('src')), 'song and AudioContext stay inactive before a gesture');
-  await page.locator('#primaryBtn').tap();
-  await waitPlaying(page);
-  const playing = await songState(page);
-  check(Math.abs(playing.duration - manifest.soundtrack.durationSeconds) < .15 && playing.loop && playing.error === null, 'full four-minute song decodes and loops after START');
-  await page.evaluate(() => {
-    const sound = CR.game.sound;
-    window.__songAnalyser = sound.ctx.createAnalyser();
-    window.__songAnalyser.fftSize = 2048;
-    const silentSink = sound.ctx.createGain();
-    silentSink.gain.value = 0;
-    sound.peakGuard.connect(window.__songAnalyser);
-    window.__songAnalyser.connect(silentSink).connect(sound.ctx.destination);
-    sound.soundtrack.currentTime = 30;
-  });
-  await waitPlaying(page, 30);
-  await page.waitForTimeout(100);
-  const output = await page.evaluate(() => {
-    const data = new Float32Array(window.__songAnalyser.fftSize);
-    window.__songAnalyser.getFloatTimeDomainData(data);
-    return { rms: Math.sqrt(data.reduce((sum, value) => sum + value * value, 0) / data.length), peak: Math.max(...data.map(Math.abs)) };
-  });
-  check(output.rms > .001 && output.peak < 1, 'decoded song reaches the master output with measured nonzero signal and headroom');
-  const loudness = await page.evaluate(async () => {
-    const sound = CR.game.sound;
-    const bytes = Uint8Array.from(atob(sound.soundtrack.currentSrc.split(',')[1]), character => character.charCodeAt(0));
-    const decoder = new OfflineAudioContext(2, 1, sound.ctx.sampleRate);
-    const track = await decoder.decodeAudioData(bytes.buffer);
-    async function measure(gain, threshold, guard = false) {
-      const context = new OfflineAudioContext(track.numberOfChannels, track.length, track.sampleRate);
-      const source = context.createBufferSource();
-      const music = context.createGain(), master = context.createGain(), limiter = context.createDynamicsCompressor();
-      source.buffer = track;
-      music.gain.value = .72;
-      master.gain.value = gain;
-      limiter.threshold.value = threshold;
-      for (const key of ['knee', 'ratio', 'attack', 'release']) limiter[key].value = sound.limiter[key].value;
-      source.connect(music).connect(master).connect(limiter);
-      if (guard) {
-        const peakGuard = context.createWaveShaper();
-        peakGuard.curve = sound.peakGuard.curve;
-        limiter.connect(peakGuard).connect(context.destination);
-      } else limiter.connect(context.destination);
-      source.start();
-      const rendered = await context.startRendering();
-      let sum = 0, peak = 0, clipped = 0;
-      for (let channel = 0; channel < rendered.numberOfChannels; channel++) {
-        for (const sample of rendered.getChannelData(channel)) {
-          sum += sample * sample;
-          peak = Math.max(peak, Math.abs(sample));
-          if (Math.abs(sample) >= 1) clipped++;
-        }
-      }
-      return { rms: Math.sqrt(sum / (rendered.length * rendered.numberOfChannels)), peak, clipped };
+  const menu = page.locator('#menuBtn');
+  const primary = page.locator('#primaryBtn');
+  const music = page.locator('#musicBtn');
+  const sound = page.locator('#soundBtn');
+  const volume = page.locator('#volumeSlider');
+  const dormant = () => page.evaluate(() => window.__audioCounts.contexts === 0 &&
+    !document.getElementById('soundtrack').hasAttribute('src'));
+  await page.goto(base + '/?dev=1&clicky=1');
+  check(await dormant(), 'song and AudioContext stay inactive before a gesture');
+  await primary.tap();
+  for (const track of tracks) {
+    const playing = await checkPlaying(page, track, 'Full run');
+    check(playing.time < 3 && playing.counts.loads === track.level &&
+      await page.evaluate(level => CR.game.level === level && CR.game.runMode === 'full', track.level),
+    track.title + ' starts at the beginning on its own level, with no speculative loads');
+
+    await page.locator('#soundtrack').evaluate(song => { song.currentTime = 30; });
+    await waitPlaying(page, 30.1);
+    const output = await page.evaluate(sampleOutput);
+    check(output.rms > .001 && output.peak < 1, track.title + ' reaches the master with measured signal and headroom');
+    const loudness = await page.evaluate(measureStereo);
+    const { maximum, source } = loudness;
+    check(Math.abs(loudness.duration - track.durationSeconds) < .15 &&
+      source.channels.length === 2 && source.channels.every(rms => rms > .01) && !source.clipped,
+    track.title + ' decodes completely with two audible channels');
+    check(loudness.gain === 6 && loudness.increaseDb >= 4 && maximum.clipped === 0 && maximum.peak < .98 &&
+      maximum.channels.every(rms => rms > .1), track.title + ' is louder than the former gain profile, with no clipping at 100%');
+    const effectsOutput = await page.evaluate(sampleOutput, true);
+    check(effectsOutput.voicesScheduled > 0 && effectsOutput.peak > .01 && effectsOutput.peak < 1,
+      'simultaneous control, hit and completion effects stay below clipping with ' + track.title);
+
+    const beforeRetry = await songState(page);
+    await page.evaluate(() => CR.game.failCurrentCan('RETRY'));
+    await waitPlaying(page, beforeRetry.time);
+    const retry = await songState(page);
+    check(retry.time < beforeRetry.time + 3 && retry.counts.loads === playing.counts.loads,
+      'current-can retry keeps ' + track.title + ' in place');
+
+    if (track.level === 1) {
+      await menu.tap();
+      const paused = await songState(page);
+      await page.waitForTimeout(200);
+      check(paused.paused && Math.abs((await songState(page)).time - paused.time) < .02, 'menu pause freezes the song position');
+      await volume.fill('40');
+      check(await page.evaluate(() => Math.abs(CR.game.sound.master.gain.value - 2.4) < .001), 'menu volume adjusts the song and effects master');
+      await primary.tap();
+      await waitPlaying(page, paused.time);
+      check((await songState(page)).time < paused.time + 3, 'RESUME continues at the paused position');
+
+      await menu.tap();
+      await music.tap();
+      check(await music.getAttribute('aria-pressed') === 'false' && await sound.getAttribute('aria-pressed') === 'true',
+        'music switches off independently of effects');
+      await primary.tap();
+      const effectsOnly = await songState(page);
+      const cues = await page.evaluate(sampleOutput, true);
+      check(effectsOnly.paused && (await songState(page)).time === effectsOnly.time &&
+        cues.voicesScheduled > 0 && cues.peak > .01 && cues.peak < 1, 'music off keeps audible effects and holds the song position');
+      await menu.tap();
+      await music.tap();
+      check((await songState(page)).paused, 'enabling music in a paused menu never starts playback');
+      await primary.tap();
+      await waitPlaying(page, effectsOnly.time);
+      check((await songState(page)).time < effectsOnly.time + 3, 'music switch resumes the existing route position');
+
+      await menu.tap();
+      await sound.tap();
+      await primary.tap();
+      const muted = await songState(page);
+      await page.waitForTimeout(200);
+      check(muted.paused && (await songState(page)).time === muted.time &&
+        await page.evaluate(() => CR.game.sound.master.gain.value === 0 && CR.game.sound.voices.size === 0),
+      'SOUND OFF pauses music and silences all effects');
+      await menu.tap();
+      await sound.tap();
+      await volume.fill('100');
+      await primary.tap();
+      await waitPlaying(page, muted.time);
+      check((await songState(page)).time < muted.time + 3, 'unmute resumes the existing position');
+      proof.settings = { paused, effectsOnly, cues, muted };
     }
-    const previous = await measure(1.5, -6);
-    const maximum = await measure(sound.master.gain.value, sound.limiter.threshold.value, true);
-    return { previous, maximum, increaseDb: 20 * Math.log10(maximum.rms / previous.rms) };
-  });
-  assert.ok(loudness.increaseDb >= 4 && loudness.maximum.clipped === 0 && loudness.maximum.peak < .98, `full stereo soundtrack loudness/headroom: ${JSON.stringify(loudness)}`);
-  checks.push('full stereo soundtrack is measurably louder than the former mix without clipping');
-  const effectsOutput = await page.evaluate(async () => {
-    const sound = CR.game.sound;
-    sound.controlPress(); sound.hit(); sound.clear();
-    let peak = 0;
-    for (let i = 0; i < 50; i++) {
-      const samples = new Float32Array(window.__songAnalyser.fftSize);
-      window.__songAnalyser.getFloatTimeDomainData(samples);
-      for (const value of samples) peak = Math.max(peak, Math.abs(value));
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    return { peak, voicesScheduled: sound.diagnostics.sfxVoices };
-  });
-  check(effectsOutput.voicesScheduled > 0 && effectsOutput.peak > .01 && effectsOutput.peak < 1, 'simultaneous control, hit and completion effects stay below clipping with the song');
-
-  await page.locator('#menuBtn').tap();
-  await page.waitForTimeout(250);
-  const paused = await songState(page);
-  await page.waitForTimeout(200);
-  check(paused.paused && Math.abs((await songState(page)).time - paused.time) < .02, 'menu pause freezes the song position');
-  await page.locator('#volumeSlider').fill('40');
-  check(await page.evaluate(() => Math.abs(CR.game.sound.master.gain.value - 2.4) < .001), 'menu volume adjusts the song and effects master');
-  await page.locator('#primaryBtn').tap();
-  await waitPlaying(page, paused.time);
-  check((await songState(page)).time < paused.time + 2, 'RESUME continues from the paused song position');
-
-  await page.locator('#menuBtn').tap();
-  await page.locator('#soundBtn').tap();
-  await page.locator('#primaryBtn').tap();
-  const muted = await songState(page);
-  await page.waitForTimeout(200);
-  check(muted.paused && (await songState(page)).time === muted.time && await page.evaluate(() => CR.game.sound.master.gain.value === 0), 'SOUND OFF pauses the song and silences all output');
-  await page.locator('#menuBtn').tap();
-  await page.locator('#soundBtn').tap();
-  await page.locator('#primaryBtn').tap();
-  await waitPlaying(page, muted.time);
-  check((await songState(page)).time < muted.time + 2, 'unmute resumes the existing position');
-
-  await page.evaluate(() => CR.game.completeLevel());
-  await page.waitForFunction(() => CR.game.state === 'between');
-  const between = await songState(page);
-  check(between.paused, 'level completion pauses the song');
-  await page.locator('#primaryBtn').tap();
-  await waitPlaying(page, between.time);
-  check(await page.evaluate(() => CR.game.level === 2), 'next level continues the same song');
-  await page.locator('#menuBtn').tap();
-  await page.locator('#secondaryBtn').tap();
-  await waitPlaying(page);
-  check((await songState(page)).time < 2 && await page.evaluate(() => CR.game.level === 1), 'restart full run restarts the song');
-  await page.evaluate(() => { const song = document.getElementById('soundtrack'); song.currentTime = song.duration - .25; });
-  await page.waitForFunction(() => {
-    const song = document.getElementById('soundtrack');
-    return !song.seeking && !song.paused && song.currentTime < 2;
-  });
-  const looped = await songState(page);
-  check(!looped.paused && looped.time < 2, 'song actually wraps from the end back to the intro');
+    const wrap = await checkWrap(page, track);
+    await page.evaluate(() => CR.game.completeLevel());
+    await page.waitForFunction(state => CR.game.state === state, track.level === 3 ? 'over' : 'between');
+    const between = await songState(page);
+    check(between.paused && (await page.locator('#musicTitle').textContent()).includes(track.title),
+      track.title + ' pauses at completion and is correctly identified in the menu');
+    proof.routes.push({ title: track.title, playing, output, loudness, effectsOutput, retry, wrap, between });
+    await primary.tap();
+  }
+  const restart = await checkPlaying(page, tracks[0], 'Restart');
+  check(restart.time < 3 && await page.evaluate(() => CR.game.level === 1), 'restart full run rewinds the first cue');
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   check((await songState(page)).paused && await page.evaluate(() => CR.game.state === 'paused'), 'pagehide immediately pauses song and gameplay');
 
-  // An interrupted play promise must not leave a permanently silent or rogue player.
-  await page.evaluate(() => { CR.game.resume(); CR.game.pause(); CR.game.resume(); });
-  await page.locator('#primaryBtn').tap();
-  await waitPlaying(page);
-  check(await page.evaluate(() => CR.game.sound.diagnostics.soundtrackError === '' && window.__vibrations === 0), 'rapid pause/resume recovers without media errors or vibration');
-  await page.locator('#menuBtn').tap();
-  await page.locator('#soundBtn').tap();
+  // A late play() resolution must never restart the wrong source or leave
+  // the game silent after a fast sequence of pause, restart and level changes.
+  await primary.tap();
+  await page.evaluate(() => {
+    const game = CR.game;
+    game.pause(); game.resume(); game.startLevel(2); game.startLevel(1); game.startLevel(3);
+    game.pause(); game.resume();
+  });
+  const rapid = await checkPlaying(page, tracks[2], 'Rapid switches');
+  check(await page.evaluate(() => CR.game.sound.diagnostics.soundtrackError === '' &&
+    CR.game.sound.loadedLevel === 3 && CR.game.state === 'playing' && window.__audioCounts.vibrations === 0),
+  'rapid pause/resume and level switches recover without stale media errors or vibration');
+  await menu.tap();
+  await volume.fill('40');
+  await music.tap();
   await page.reload();
-  check(await page.evaluate(() => window.__audioCreated === 0 && !document.getElementById('soundtrack').hasAttribute('src')) && await page.locator('#volumeSlider').inputValue() === '40', 'muted reload preserves volume and initializes no audio');
-  proof.modes.push({ mode: 'HTTP phone', playing, output, loudness, effectsOutput, paused, muted, between, looped });
+  check(await dormant() && await music.getAttribute('aria-pressed') === 'false' &&
+    await sound.getAttribute('aria-pressed') === 'true', 'music-only mute persists without opening an audio graph');
+  await page.locator('.level-pick').nth(1).tap();
+  await page.waitForFunction(() => CR.game.sound.ctx?.state === 'running');
+  check(await page.evaluate(() => !document.getElementById('soundtrack').hasAttribute('src') &&
+    window.__audioCounts.loads === 0 && CR.game.level === 2), 'effects-only start never loads a song');
+  await menu.tap();
+  await music.tap();
+  await primary.tap();
+  const lateEnable = await checkPlaying(page, tracks[1], 'Late music enable');
+  check(lateEnable.counts.loads === 1, 'enabling music loads only the selected route');
+  await menu.tap();
+  await sound.tap();
+  await page.reload();
+  check(await dormant() && await volume.inputValue() === '40' && await sound.getAttribute('aria-pressed') === 'false',
+    'muted reload preserves volume and initializes no audio');
+  await primary.tap();
+  check(await dormant(), 'master mute starts gameplay without an audio graph');
+  proof.lifecycle = { restart, rapid, lateEnable };
+  await context.close();
 
-  // Download the exact artifact, block networking, and prove full-song playback on file:.
-  const downloadSession = await session();
-  await downloadSession.page.goto(base);
-  const [download] = await Promise.all([downloadSession.page.waitForEvent('download'), downloadSession.page.locator('#downloadBtn').tap()]);
-  fs.mkdirSync('test-results/soundtrack2', { recursive: true });
-  const downloaded = path.resolve('test-results/soundtrack2/Karambe-Village-Water-Run.html');
+  // Save the unmodified release, turn networking off, then verify direct file
+  // play and each route through the file's isolated development menu.
+  const { page: file, context: downloadContext } = await session();
+  await file.goto(base);
+  const [download] = await Promise.all([file.waitForEvent('download'), file.locator('#downloadBtn').tap()]);
+  const downloaded = path.join(root, 'Karambe-Village-Water-Run.html');
   await download.saveAs(downloaded);
-  assert.ok(fs.readFileSync(downloaded).equals(html), 'download bytes equal the full standalone artifact');
-  await downloadSession.context.setOffline(true);
-  await downloadSession.page.goto(pathToFileURL(downloaded).href + '?dev=1&clicky=1');
-  await downloadSession.page.locator('#primaryBtn').tap();
-  await waitPlaying(downloadSession.page);
-  const offline = await songState(downloadSession.page);
-  check(Math.abs(offline.duration - manifest.soundtrack.durationSeconds) < .15 && offline.error === null && offline.loop, 'downloaded file plays the full song with networking disabled');
-  check(await downloadSession.page.evaluate(() => CR.runFullSelfCheck().pass), 'offline soundtrack game passes its runtime self-check');
-  proof.modes.push({ mode: 'downloaded offline file', ...offline });
+  check(fs.readFileSync(downloaded).equals(html), 'download is byte-identical to the built artifact');
+  await downloadContext.setOffline(true);
+  const fileUrl = pathToFileURL(downloaded).href;
+  await file.goto(fileUrl);
+  await file.locator('#primaryBtn').tap();
+  proof.offline.push(await checkPlaying(file, tracks[0], 'Unmodified offline release'));
+  check(await file.evaluate(() => !CR.dev && !CR.game && CR.runFullSelfCheck().pass), 'downloaded release passes its runtime self-check without debug access');
+  await file.goto(fileUrl + '?dev=1&clicky=1');
+  for (const track of tracks) {
+    await file.locator('.level-pick').nth(track.level - 1).tap();
+    proof.offline.push(await checkPlaying(file, track, 'Offline level choice'));
+    await file.locator('#menuBtn').tap();
+  }
+  check(await file.evaluate(() => CR.runFullSelfCheck().pass), 'offline soundtrack game passes its runtime self-check');
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
   proof.pass = true;
-  fs.mkdirSync('test-results/soundtrack2', { recursive: true });
-  fs.writeFileSync('test-results/soundtrack2/proof.json', JSON.stringify(proof, null, 2));
-  console.log(`PASS soundtrack: ${checks.length} checks; exact full song, decoded output, lifecycle, loop, volume/mute, downloaded offline file`);
+  console.log('PASS soundtrack: ' + checks.length + ' checks, three exact cues, stereo mix, loops, lifecycle, effects-only and offline playback');
 } finally {
-  await Promise.all(contexts.map(context => context.close()));
+  fs.writeFileSync(path.join(root, 'proof.json'), JSON.stringify(proof, null, 2));
   await browser.close();
   await new Promise(resolve => server.close(resolve));
 }
