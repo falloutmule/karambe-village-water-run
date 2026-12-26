@@ -70,6 +70,7 @@ try {
   const initialCheck = await page.evaluate(() => CR.runFullSelfCheck());
   assert.equal(initialCheck.buildId, manifest.buildId, 'the browser also loaded the deployed build');
   assert.ok(!await page.evaluate(() => CR.dev || CR.game), 'production URL does not expose mutable debug state');
+  assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky', 'release defaults to clicky controls');
   assert.ok(initialCheck.pass, 'initial live self-check passes');
 
   const soundtrack = [];
@@ -89,11 +90,11 @@ try {
     });
     assert.ok(playback.embedded && playback.loop && playback.error === null, track.title+' plays live');
     assert.equal(playback.sha256, track.sha256, 'correct live track for level '+track.level);
-    soundtrack.push({title:track.title, ...playback});
+    return {title:track.title, ...playback};
   }
   assert.equal(await page.locator('#soundtrack').getAttribute('src'), null, 'live music waits for play');
   await page.locator('#primaryBtn').tap();
-  await checkTrack(tracks[0]);
+  const releaseTrack = await checkTrack(tracks[0]);
   await page.waitForTimeout(200);
   await page.evaluate(() => {
     window.__liveTouchDefaults = [];
@@ -124,12 +125,13 @@ try {
   assert.equal((await page.locator('#primaryBtn').textContent())?.trim(), 'RESUME');
   await page.goto(new URL('?dev=1', url).href, { waitUntil: 'networkidle' });
   assert.ok(await page.evaluate(() => CR.dev && !CR.game && !CR.controls), 'public Dev Menu does not expose mutable debug state');
+  assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky', 'Dev Menu defaults to clicky controls');
   assert.equal(await page.locator('.level-pick').count(), 3);
   assert.equal(await page.locator('#levelSelectBox').isVisible(), true);
   assert.equal((await page.locator('.level-select-title').textContent())?.trim(), 'DEV MENU — LEVEL ACCESS');
-  for (const track of tracks.slice(1)) {
+  for (const track of tracks) {
     await page.locator('.level-pick').nth(track.level-1).tap();
-    await checkTrack(track);
+    soundtrack.push(await checkTrack(track));
     await page.screenshot({path:`${proofDir}/level-${track.level}.png`});
     await page.locator('#menuBtn').tap();
     assert.ok(await page.locator('#soundtrack').evaluate(song => song.paused));
@@ -155,7 +157,9 @@ try {
     liveMultitouchAndCancel: true,
     trustedTouchDefaultsCanceled: true,
     publicDevMenuIsolated: true,
+    clickyDefaultVerified: true,
     musicSwitchVerified: true,
+    releaseTrack,
     soundtrack,
     artwork,
     errors,

@@ -48,7 +48,7 @@ async function ready(page, state='ready') {
 }
 try {
   const {page}=await session();
-  await page.goto(`${base}/?dev=1`); await ready(page);
+  await page.goto(`${base}/?dev=1&clicky=0`); await ready(page);
   await page.locator('#primaryBtn').tap();
   await page.evaluate(()=>CR.game.render());
   await page.screenshot({path:`${root}/standard-390.png`});
@@ -56,10 +56,10 @@ try {
     const style=getComputedStyle(el);
     return {color:style.backgroundColor,radius:parseFloat(style.borderTopLeftRadius)};
   }));
-  check(surfaces.length===4 && new Set(surfaces.map(s=>s.color)).size===3 && surfaces.every(s=>s.radius<20),'normal controls retain the distinct movement, CAN and JUMP artwork');
+  check(surfaces.length===4 && new Set(surfaces.map(s=>s.color)).size===3 && surfaces.every(s=>s.radius<20),'standard controls retain the distinct movement, CAN and JUMP artwork');
   for (const [width,height] of [[320,568],[390,844],[412,915],[960,900]]) {
     await page.setViewportSize({width,height});
-    await page.goto(`${base}/?dev=1&clicky=1`);
+    await page.goto(`${base}/?dev=1`);
     await ready(page);
     const result=await page.evaluate(()=> {
       const primary=document.getElementById('primaryBtn').getBoundingClientRect();
@@ -96,7 +96,7 @@ try {
     await desktop.page.screenshot({path:`${root}/desktop-${width}.png`});
   }
   await page.setViewportSize({width:390,height:844});
-  await page.goto(`${base}/?dev=1&clicky=1`); await ready(page);
+  await page.goto(`${base}/?dev=1`); await ready(page);
   await page.locator('#primaryBtn').click();
   for (const level of [1,2,3]) {
     await page.evaluate(n=> { CR.game.startLevel(n); CR.game.render(); },level);
@@ -218,7 +218,7 @@ try {
       return read.apply(this, args);
     };
   });
-  await playingPage.page.goto(`${base}/?dev=1&clicky=1`); await ready(playingPage.page);
+  await playingPage.page.goto(`${base}/?dev=1`); await ready(playingPage.page);
   await playingPage.page.locator('#primaryBtn').click();
   await playingPage.page.evaluate(()=>CR.game.render());
   await playingPage.page.screenshot({path:`${root}/game-390-dpr2.5.png`});
@@ -277,7 +277,7 @@ try {
   // The actual downloaded-format artifact must contain and decode every image offline.
   const file=path.resolve(`${root}/offline.html`); fs.writeFileSync(file,html);
   const offline=await session(); await offline.context.setOffline(true);
-  await offline.page.goto(pathToFileURL(file).href+'?dev=1&clicky=1'); await ready(offline.page);
+  await offline.page.goto(pathToFileURL(file).href+'?dev=1'); await ready(offline.page);
   await offline.page.locator('#primaryBtn').click();
   check(await offline.page.evaluate(()=>CR.runFullSelfCheck().pass),'embedded artwork renders from an offline HTML file');
   const fallback=await session();

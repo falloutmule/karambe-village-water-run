@@ -28,7 +28,13 @@ render frame keep separate queued transactions. The accessible CAN proxy
 starts timed work at a spring or tank and cancels safely on a second activation,
 interruption or change of context. A physical CAN contact takes priority.
 Native menu buttons keep their Space activation and the slider keeps its
-arrow keys. Standard and clicky surfaces use the same SFHS input path.
+arrow keys. Both control styles use the same SFHS input path.
+
+The default clicky style allows a held finger to drift up to 18 CSS pixels
+outside its original button. The larger tolerance applies only after a press.
+One sound plays per new contact when audio is enabled. The `?clicky=0`
+comparison style cancels at the button edge and omits the click. The public
+Dev Menu and offline game use the same default as the main game.
 
 Two product adapters are deliberate: SFHS `pulse` fires on press, so CAN uses a
 validated hold/release transaction instead; SFHS holds can track outside their

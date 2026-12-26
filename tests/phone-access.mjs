@@ -98,6 +98,7 @@ async function touch(ids, holdMs = 360) {
 }
 
 async function exerciseControls(label) {
+  assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky', `${label}: clicky controls by default`);
   await installTouchObserver();
   await setSound(false);
   let audio = await page.evaluate(() => ({ ...window.__phoneProbe }));
@@ -113,7 +114,7 @@ async function exerciseControls(label) {
   after = await page.evaluate(() => ({ ...window.__phoneProbe }));
   assert.ok(after.contexts > audio.contexts || after.audioStarts > audio.audioStarts, `${label}: sound-enabled real-time loop creates audio`);
   assert.deepEqual(after.vibrations, [], `${label}: controls never request vibration`);
-  checks.push(`${label}: all controls SOUND OFF/ON, simultaneous contacts, trusted defaults, audio, and release`);
+  checks.push(`${label}: default clicky controls, SOUND OFF/ON, simultaneous contacts, trusted defaults, audio, and release`);
 }
 
 try {
@@ -152,6 +153,10 @@ try {
   assert.ok(fs.readFileSync(downloadedPath).equals(fs.readFileSync('index.html')), 'downloaded bytes match index.html');
 
   await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(pathToFileURL(downloadedPath).href);
+  assert.equal(await page.locator('#sfhs-game-controls').getAttribute('data-surface'), 'clicky');
+  assert.equal(await page.locator('.level-pick').count(), 0);
+  checks.push('downloaded game defaults to clicky controls with Level Select locked');
   await page.goto(pathToFileURL(downloadedPath).href + '?dev=1');
   assert.equal(await page.locator('.level-pick').count(), 3);
   for (let index = 0; index < 3; index++) {

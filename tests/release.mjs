@@ -45,6 +45,7 @@ try {
   const normal = await session();
   await normal.goto(base);
   check(await normal.evaluate(() => !CR.dev && !CR.game && !CR.controls && CR.saveVersion === 1), 'unmodified normal release has schema metadata and no debug access');
+  check(await normal.evaluate(() => CR.clicky && document.getElementById('sfhs-game-controls').dataset.surface === 'clicky'), 'plain release URL mounts clicky controls');
   check(await normal.locator('.level-pick').count() === 0 && !await normal.locator('#levelSelectBox').isVisible(), 'first-ever release requires the full sequential run');
   check((await normal.locator('#overlaySubtitle').textContent())?.includes('unlock Level Select'), 'fresh release explains the unlock rule');
   check(await normal.locator('#downloadBtn').isVisible() && await normal.locator('#installBtn').isVisible(), 'start menu exposes offline download and home-screen help');
@@ -67,6 +68,12 @@ try {
   await normal.evaluate(() => localStorage.setItem('karambe-water-run-best-times', '[10,20,30]'));
   await normal.reload();
   check(await normal.locator('.level-pick').count() === 0 && !await normal.locator('#levelSelectBox').isVisible(), 'best-time entries alone do not unlock selection');
+  for (const [flag, surface] of [['0', 'standard'], ['1', 'clicky']]) {
+    await normal.goto(base + '/?clicky=' + flag);
+    check(await normal.evaluate(name => !CR.dev && CR.clicky === (name === 'clicky') &&
+      document.getElementById('sfhs-game-controls').dataset.surface === name &&
+      !document.querySelector('.level-pick'), surface), 'clicky=' + flag + ' selects ' + surface + ' without unlocking levels');
+  }
 
   const accessible = await session({ manual: false });
   await accessible.goto(base);
@@ -151,6 +158,7 @@ try {
   const publicDev = await session({ manual: false });
   await publicDev.goto(`http://karambe.test:${server.address().port}/?dev=1`);
   check(await publicDev.evaluate(() => CR.dev && !CR.game && !CR.controls), 'public Dev Menu exposes no mutable debug hooks');
+  check(await publicDev.evaluate(() => CR.clicky && document.getElementById('sfhs-game-controls').dataset.surface === 'clicky'), 'public Dev Menu mounts clicky controls without an extra flag');
   check(await publicDev.locator('.level-pick').count() === 3 && (await publicDev.locator('.level-select-title').textContent()) === 'DEV MENU — LEVEL ACCESS', 'public test URL exposes the labeled three-level Dev Menu');
   await publicDev.locator('.level-pick').nth(2).click();
   check(await publicDev.evaluate(() => ['karambe-water-run-full-clear', 'karambe-water-run-best-times', 'karambe-water-run-best-total'].every(key => localStorage.getItem(key) === null)), 'public Dev Menu does not write release progression or records');

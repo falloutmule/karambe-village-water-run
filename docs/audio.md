@@ -63,5 +63,5 @@ scale. These measurements describe digital output. Speaker balance and feel
 still need a physical Samsung check.
 
 The Pages gate checks the served artifact byte-for-byte and identifies each
-playing media source by digest. The first track runs in the fresh public game.
-Levels two and three use the isolated public Dev Menu for verification.
+playing media source by digest. It verifies the first track in the fresh
+public game, then plays all three levels from the public Dev Menu.

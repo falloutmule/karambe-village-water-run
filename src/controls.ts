@@ -15,7 +15,7 @@ interface GameControlsTarget {
 }
 
 /** Product actions adapt the authoritative SFHS contact stream to game commands. */
-export function createGameControls(game: GameControlsTarget, options: { clicky?: boolean } = {}) {
+export function createGameControls(game: GameControlsTarget, options: { clicky: boolean }) {
   const ids = ['left', 'right', 'can', 'jump'] as const;
   const labels = ['Move left', 'Move right', 'Use jerry can', 'Jump'];
   const icons = ['◀', '▶', '▣', '↑'];

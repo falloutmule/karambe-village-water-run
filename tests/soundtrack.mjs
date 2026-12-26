@@ -198,7 +198,7 @@ try {
   const volume = page.locator('#volumeSlider');
   const dormant = () => page.evaluate(() => window.__audioCounts.contexts === 0 &&
     !document.getElementById('soundtrack').hasAttribute('src'));
-  await page.goto(base + '/?dev=1&clicky=1');
+  await page.goto(base + '/?dev=1');
   check(await dormant(), 'song and AudioContext stay inactive before a gesture');
   await primary.tap();
   for (const track of tracks) {
@@ -337,7 +337,7 @@ try {
   await file.locator('#primaryBtn').tap();
   proof.offline.push(await checkPlaying(file, tracks[0], 'Unmodified offline release'));
   check(await file.evaluate(() => !CR.dev && !CR.game && CR.runFullSelfCheck().pass), 'downloaded release passes its runtime self-check without debug access');
-  await file.goto(fileUrl + '?dev=1&clicky=1');
+  await file.goto(fileUrl + '?dev=1');
   for (const track of tracks) {
     await file.locator('.level-pick').nth(track.level - 1).tap();
     proof.offline.push(await checkPlaying(file, track, 'Offline level choice'));

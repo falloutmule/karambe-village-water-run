@@ -12,7 +12,7 @@ assert.match(typesSource, /leaveTolerancePx\?: number/, 'SFHS exposes bounded le
 assert.match(typesSource, /updateLayouts\(layoutPatch: Partial<MobileControlsLayouts>\)/, 'SFHS exposes atomic multi-orientation layout updates');
 assert.match(runtimeSource, /options\.preventNativeTouchDefaults !== true/, 'native touch suppression defaults off');
 assert.match(adapterSource, /preventNativeTouchDefaults: true/, 'Karambe opts into native touch suppression');
-assert.match(adapterSource, /leaveTolerancePx: options\.clicky \? 18 : 0/, 'clicky test enables an 18px retention rim');
+assert.match(adapterSource, /leaveTolerancePx: options\.clicky \? 18 : 0/, 'clicky controls tolerate 18px of thumb drift');
 assert.match(adapterSource, /mobile\.updateLayouts\(\{ portrait: patch, landscape: patch \}\)/, 'Karambe updates both layouts atomically');
 assert.doesNotMatch(adapterSource, /for \(const type of \['touchstart'/, 'product adapter has no duplicate Touch Event suppression route');
 
@@ -23,7 +23,7 @@ const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 await page.addInitScript(() => { window.requestAnimationFrame = () => 0; });
 try {
-  await page.goto(pathToFileURL(path.resolve('index.html')).href + '?dev=1&clicky=1');
+  await page.goto(pathToFileURL(path.resolve('index.html')).href + '?dev=1');
   await page.waitForFunction(() => window.CR?.controls);
   // Permit the initial ResizeObserver layout notification before opening contacts.
   await page.waitForTimeout(100);
@@ -97,7 +97,7 @@ try {
       check(!state.mobile.activePointers.length && !state.queuedActions.length && !state.canTransaction, `${label}: ownership/queue clear`);
       visualMatch();
     };
-    check(CR.clicky === true && document.getElementById('sfhs-game-controls').dataset.surface === 'clicky', 'clicky test is query gated and mounted');
+    check(CR.clicky === true && document.getElementById('sfhs-game-controls').dataset.surface === 'clicky', 'Dev Menu mounts clicky controls by default');
     const clickyLeft = document.querySelector('[data-sfhs-control-id="left"]');
     const restingDepth = new DOMMatrixReadOnly(getComputedStyle(clickyLeft, '::before').transform).m42;
     check(Math.abs(restingDepth - 6) < .1, 'clicky surface has six-pixel raised depth');
@@ -304,7 +304,7 @@ try {
     window.__vibrationRequests = 0;
     Object.defineProperty(navigator, 'vibrate', { configurable: true, value: () => { window.__vibrationRequests++; return true; } });
   });
-  await realtimePage.goto(pathToFileURL(path.resolve('index.html')).href + '?dev=1&clicky=1');
+  await realtimePage.goto(pathToFileURL(path.resolve('index.html')).href + '?dev=1');
   await realtimePage.waitForFunction(() => window.CR?.controls);
   await realtimePage.evaluate(() => { CR.game.startLevel(1); document.getElementById('overlay').classList.remove('open'); });
   const realtimeCdp = await realtimeContext.newCDPSession(realtimePage);

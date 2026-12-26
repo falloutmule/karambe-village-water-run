@@ -5,7 +5,7 @@
 The opening depicts the runner and chimp on the way to the spring. Delivering
 all nine cans reveals a second illustration of the water reaching the village.
 The title uses hand-authored SVG outlines. The game matches this print palette
-on its normal controls and on the opt-in clicky controls.
+on the default clicky buttons and the optional standard controls.
 
 The PNG masters in `src/assets/masters/` were created with the built-in image
 generator. `src/assets/scene-prompts.json` records the references and prompts.

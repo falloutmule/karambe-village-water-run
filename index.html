@@ -1191,7 +1191,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   var createMobileControls = createMobileControlsRuntime;
 
   // src/controls.ts
-  function createGameControls(game2, options = {}) {
+  function createGameControls(game2, options) {
     const ids = ["left", "right", "can", "jump"];
     const labels = ["Move left", "Move right", "Use jerry can", "Jump"];
     const icons = ["◀", "▶", "▣", "↑"];
@@ -1851,13 +1851,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   };
 
   // src/game.js
-  var BUILD_ID = "karambe-release5";
+  var BUILD_ID = "karambe-clicky-default1";
   var SAVE_VERSION = 1;
   var WORLD_W = 480;
   var WORLD_H = 860;
   var CANS_PER_LEVEL = 3;
-  var DEV_MENU = new URLSearchParams(location.search).get("dev") === "1";
-  var CLICKY_TEST = new URLSearchParams(location.search).get("clicky") === "1";
+  var query = new URLSearchParams(location.search);
+  var DEV_MENU = query.get("dev") === "1";
+  var CLICKY_CONTROLS = query.get("clicky") !== "0";
   var DEV_ACCESS = DEV_MENU && (location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname));
   var ROCK_TOP_EXIT_X = 378;
   var FIXED_STEP = 1 / 120;
@@ -4838,7 +4839,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   });
   game.attachRenderer(new Renderer($2("game"), game));
   var ui = createGameUI(game);
-  var controls = createGameControls(game, { clicky: CLICKY_TEST });
+  var controls = createGameControls(game, { clicky: CLICKY_CONTROLS });
   decorateControls();
   var art = loadArtPack();
   art.ready.then(() => {
@@ -4853,7 +4854,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline:3px solid v
   };
   game.onStatus = ui.announce;
   game.setScoreText();
-  window.CR = { buildId: BUILD_ID, saveVersion: SAVE_VERSION, dev: DEV_MENU, clicky: CLICKY_TEST };
+  window.CR = { buildId: BUILD_ID, saveVersion: SAVE_VERSION, dev: DEV_MENU, clicky: CLICKY_CONTROLS };
   if (DEV_ACCESS) window.CR.game = game;
   if (DEV_ACCESS) window.CR.controls = controls;
   window.CR.runFullSelfCheck = () => {

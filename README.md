@@ -24,7 +24,15 @@ to **The Last Ascent**. A missed jump leaves the music running. Open the menu
 to adjust volume, turn off music while keeping effects, or mute everything.
 Resuming continues the music where it stopped.
 
+To try the tracks on a phone, open the [Dev Menu](https://falloutmule.github.io/karambe-village-water-run/?dev=1)
+and tap a level with **Sound** and **Music** on. Tap the menu at bottom left
+to choose another level. This leaves progress and best times untouched.
+
 ## Playing
+
+Clicky controls are the default online and offline. Each press gives one
+audible click when sound is on. A small thumb slip keeps the button held.
+Use `?clicky=0` to compare the original controls.
 
 Hold LEFT or RIGHT to move into a ladder. Follow the arrow to the spring.
 Hold CAN to fill up, then go left and follow the long route home. Hold CAN by
